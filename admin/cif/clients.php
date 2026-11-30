@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../helpers/cif_birthday_whatsapp.php';
 $msg = $_SESSION['cif_birthday_message'] ?? '';
 unset($_SESSION['cif_birthday_message']);
 $edit_id = isset($_GET['edit']) ? (int)$_GET['edit'] : 0;
-$edit_client = null;
+$clientForm = [];
 $birthdaysOnly = ($_GET['birthdays'] ?? '') === 'today';
 $search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
 $canEditBirthdayOptIn = vs_admin_can_access_route((int) $_SESSION['user_id'], 'cif/clients.php', 'edit');
@@ -57,29 +57,36 @@ if ($isBirthdayOptInPost) {
 
 // Handle add or update
 if (!$isBirthdayOptInPost && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['name'])) {
-    $name = trim($_POST['name']);
-    $mobile = trim($_POST['mobile'] ?? '');
-    $address = trim($_POST['address'] ?? '');
-    $dob = $_POST['dob'] ?? null;
-    $birth_time = $_POST['birth_time'] ?? null;
-    $birth_place = trim($_POST['birth_place'] ?? '');
-    $id = isset($_POST['edit_id']) ? (int)$_POST['edit_id'] : 0;
-    if ($name !== '') {
-        if ($id > 0) {
-            $stmt = $pdo->prepare('UPDATE cif_clients SET name=?, mobile=?, address=?, dob=?, birth_time=?, birth_place=? WHERE id=?');
-            $stmt->execute([$name, $mobile, $address, $dob, $birth_time, $birth_place, $id]);
-            $msg = 'Client updated!';
-            $edit_id = 0;
-            header('Location: clients.php');
-            exit;
-        } else {
-            $createdAt = date('Y-m-d H:i:s');
-            $stmt = $pdo->prepare('INSERT INTO cif_clients (name, mobile, address, dob, birth_time, birth_place, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$name, $mobile, $address, $dob, $birth_time, $birth_place, $createdAt]);
-            $msg = 'Client added!';
-        }
-    } else {
+    $id = max(0, (int) ($_POST['edit_id'] ?? 0));
+    $clientForm = ['id' => $id];
+    foreach (['name', 'mobile', 'address', 'dob', 'birth_time', 'birth_place'] as $field) {
+        $clientForm[$field] = is_string($_POST[$field] ?? null) ? trim($_POST[$field]) : '';
+    }
+    $dob = cifClientBirthDate($clientForm['dob']);
+    $birthTime = cifClientBirthTime($clientForm['birth_time']);
+    if ($clientForm['name'] === '') {
         $msg = 'Name is required.';
+    } elseif ($clientForm['dob'] !== '' && $dob === null) {
+        $msg = 'Enter a valid date of birth.';
+    } elseif ($clientForm['birth_time'] !== '' && $birthTime === null) {
+        $msg = 'Enter a valid birth time.';
+    } else {
+        $values = [$clientForm['name'], $clientForm['mobile'], $clientForm['address'], $dob, $birthTime, $clientForm['birth_place']];
+        try {
+            if ($id > 0) {
+                $stmt = $pdo->prepare('UPDATE cif_clients SET name=?, mobile=?, address=?, dob=?, birth_time=?, birth_place=? WHERE id=?');
+                $values[] = $id;
+            } else {
+                $stmt = $pdo->prepare('INSERT INTO cif_clients (name, mobile, address, dob, birth_time, birth_place) VALUES (?, ?, ?, ?, ?, ?)');
+            }
+            $stmt->execute($values);
+            $_SESSION['cif_birthday_message'] = $id > 0 ? 'Client updated!' : 'Client added!';
+            header('Location: ' . $clientsUrl($birthdaysOnly, $search), true, 303);
+            exit;
+        } catch (PDOException $exception) {
+            error_log('CIF client save failed (SQLSTATE ' . $exception->getCode() . ').');
+            $msg = 'Unable to save the client. Please try again.';
+        }
     }
 }
 
@@ -92,14 +99,16 @@ if (isset($_GET['delete'])) {
 }
 
 // If editing, fetch the client
-if ($edit_id > 0) {
+if ($clientForm === [] && $edit_id > 0) {
     $stmt = $pdo->prepare('SELECT * FROM cif_clients WHERE id = ?');
     $stmt->execute([$edit_id]);
-    $edit_client = $stmt->fetch();
+    $clientForm = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
 }
 
+$isEditingClient = !empty($clientForm['id']);
 $profiles = getCifClientProfiles($pdo);
-$todayBirthdays = cifClientsWithBirthday($profiles, cifBirthdayToday());
+$birthdayToday = cifBirthdayToday();
+$todayBirthdays = cifClientsWithBirthday($profiles, $birthdayToday);
 $optIns = getCifBirthdayOptIns($pdo);
 $matchingClients = cifClientsMatchingSearch($birthdaysOnly ? $todayBirthdays : $profiles, $search);
 $perPage = 10;
@@ -124,6 +133,7 @@ h1 { color: #800000; margin-bottom: 18px; }
 .birthday-opt-in-form { display: inline-block; margin-left: 5px; }
 .summary-count { font-size: 2.2em; font-weight: 700; color: #800000; }
 .summary-label { font-size: 1em; color: #444; }
+.summary-date { margin-top: 4px; font-size: 0.85em; color: #555; }
 @media (max-width: 700px) { .summary-cards { flex-direction: column; } }
 .filter-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
 .filter-bar input { min-width: 220px; padding: 7px 12px; border-radius: 6px; font-size: 1em; border: 1px solid #ddd; }
@@ -151,37 +161,38 @@ table tbody tr:hover { background: #f3f7fa; }
         <a class="summary-card" href="<?= htmlspecialchars($clientsUrl(true)) ?>" <?= $birthdaysOnly ? 'aria-current="true"' : '' ?>>
             <div class="summary-count"><?= count($todayBirthdays) ?></div>
             <div class="summary-label">Today’s Birthdays</div>
+            <div class="summary-date"><?= htmlspecialchars($birthdayToday->format('d F')) ?></div>
         </a>
     </div>
     <div style="background:#fff;padding:24px;border-radius:12px;box-shadow:0 2px 8px rgba(139,21,56,0.08);">
-        <h2 style="color:var(--maroon);"> <?= $edit_client ? 'Edit Client' : 'Add Client' ?> </h2>
+        <h2 style="color:var(--maroon);"> <?= $isEditingClient ? 'Edit Client' : 'Add Client' ?> </h2>
         <?php if ($msg): ?>
             <div style="color: var(--maroon); font-weight: 600; margin-bottom: 12px;"> <?= htmlspecialchars($msg) ?> </div>
         <?php endif; ?>
         <form method="post" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:24px;">
             <div style="position:relative;">
-                <input type="text" name="name" id="clientNameInput" placeholder="Name" required style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= $edit_client ? htmlspecialchars($edit_client['name']) : '' ?>">
+                <input type="text" name="name" id="clientNameInput" placeholder="Name" required style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= htmlspecialchars($clientForm['name'] ?? '') ?>">
                 <div id="clientSearchResults" style="display:none;position:absolute;top:110%;left:0;z-index:10;background:#fff;border:1px solid #ccc;border-radius:8px;box-shadow:0 2px 8px #e0bebe22;min-width:220px;max-height:220px;overflow-y:auto;"></div>
             </div>
-            <input type="text" name="mobile" placeholder="Mobile No" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= $edit_client ? htmlspecialchars($edit_client['mobile']) : '' ?>">
-            <input type="text" name="address" placeholder="Address" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;min-width:180px;" value="<?= $edit_client ? htmlspecialchars($edit_client['address']) : '' ?>">
-            <input type="date" name="dob" placeholder="DOB" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= $edit_client && $edit_client['dob'] ? htmlspecialchars($edit_client['dob']) : '' ?>">
-            <input type="time" name="birth_time" placeholder="Birth Time" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= $edit_client && $edit_client['birth_time'] ? htmlspecialchars($edit_client['birth_time']) : '' ?>">
-            <input type="text" name="birth_place" placeholder="Birth Place" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= $edit_client ? htmlspecialchars($edit_client['birth_place']) : '' ?>">
-            <?php if ($edit_client): ?>
-                <input type="hidden" name="edit_id" value="<?= (int)$edit_client['id'] ?>">
+            <input type="text" name="mobile" placeholder="Mobile No" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= htmlspecialchars($clientForm['mobile'] ?? '') ?>">
+            <input type="text" name="address" placeholder="Address" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;min-width:180px;" value="<?= htmlspecialchars($clientForm['address'] ?? '') ?>">
+            <input type="date" name="dob" placeholder="DOB" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= htmlspecialchars(cifClientBirthDate((string) ($clientForm['dob'] ?? '')) ?? '') ?>">
+            <input type="time" name="birth_time" placeholder="Birth Time" step="1" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= htmlspecialchars(cifClientBirthTime((string) ($clientForm['birth_time'] ?? '')) ?? '') ?>">
+            <input type="text" name="birth_place" placeholder="Birth Place" style="padding:8px 12px;border-radius:6px;border:1px solid #ccc;font-size:1em;" value="<?= htmlspecialchars($clientForm['birth_place'] ?? '') ?>">
+            <?php if ($isEditingClient): ?>
+                <input type="hidden" name="edit_id" value="<?= (int) $clientForm['id'] ?>">
             <?php endif; ?>
             <button type="submit" style="padding:10px 22px;background:#28a745;color:#fff;border:none;border-radius:6px;font-weight:600;">
-                <?= $edit_client ? 'Update Client' : 'Add Client' ?>
+                <?= $isEditingClient ? 'Update Client' : 'Add Client' ?>
             </button>
-            <?php if ($edit_client): ?>
+            <?php if ($isEditingClient): ?>
                 <a href="clients.php" style="padding:10px 22px;background:#6c757d;color:#fff;border:none;border-radius:6px;font-weight:600;text-decoration:none;">Cancel</a>
             <?php endif; ?>
         </form>
         <h2 style="color:#800000;"><?= $birthdaysOnly ? 'Today’s Birthdays' : 'Clients List' ?></h2>
         <form id="clientsSearchForm" method="get" action="clients.php" class="filter-bar" style="margin-bottom:18px;gap:12px;align-items:center;">
             <?php if ($birthdaysOnly): ?><input type="hidden" name="birthdays" value="today"><?php endif; ?>
-            <input type="text" name="search" id="searchInput" value="<?= htmlspecialchars($search) ?>" placeholder="Search clients..." style="min-width:220px;padding:7px 12px;border-radius:6px;font-size:1em;border:1px solid #ddd;">
+            <input type="text" name="search" id="searchInput" value="<?= htmlspecialchars($search) ?>" placeholder="Search clients or date of birth" style="min-width:220px;padding:7px 12px;border-radius:6px;font-size:1em;border:1px solid #ddd;">
             <button type="submit" class="btn-main">Search</button>
         </form>
         <div id="clientsAjaxResult">
@@ -218,12 +229,12 @@ table tbody tr:hover { background: #f3f7fa; }
                             <input type="text" name="address" value="<?= htmlspecialchars($c['address']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:140px;" form="client-form-<?= (int)$c['id'] ?>">
                         </td>
                         <td style="padding:10px;">
-                            <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars((string) $c['dob']) ?> </span>
+                            <span class="client-view-<?= (int)$c['id'] ?>" data-no-date-format="1"><?= $c['dob'] !== null ? htmlspecialchars((new DateTimeImmutable($c['dob']))->format('d F Y')) : '' ?></span>
                             <input type="date" name="dob" value="<?= htmlspecialchars((string) $c['dob']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:130px;" form="client-form-<?= (int)$c['id'] ?>">
                         </td>
                         <td style="padding:10px;">
                             <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars($c['birth_time']) ?> </span>
-                            <input type="time" name="birth_time" value="<?= htmlspecialchars($c['birth_time']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:100px;" form="client-form-<?= (int)$c['id'] ?>">
+                            <input type="time" name="birth_time" step="1" value="<?= htmlspecialchars(cifClientBirthTime($c['birth_time']) ?? '') ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:100px;" form="client-form-<?= (int)$c['id'] ?>">
                         </td>
                         <td style="padding:10px;">
                             <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars($c['birth_place']) ?> </span>
