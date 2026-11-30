@@ -1,0 +1,21 @@
+{
+  "name": "VishnuSudarshana Quick Collection",
+  "short_name": "Quick Collection",
+  "start_url": "quick-collection.php",
+  "scope": "quick-collection.php",
+  "display": "standalone",
+  "background_color": "#f5f8f5",
+  "theme_color": "#167341",
+  "icons": [
+    {
+      "src": "../../assets/images/logo/logo-iconpwa192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../../assets/images/logo/logo-iconpwa512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

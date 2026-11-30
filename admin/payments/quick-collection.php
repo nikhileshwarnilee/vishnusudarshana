@@ -283,12 +283,23 @@ $today = date('Y-m-d');
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="robots" content="noindex, nofollow">
     <title><?= $billingAdminEntry ? 'Create Invoice' : 'Quick Pooja Collection' ?></title>
+    <?php if (!$billingAdminEntry): ?>
+        <link rel="manifest" href="quick-collection-manifest.json">
+        <link rel="apple-touch-icon" href="../../assets/images/logo/logo-iconpwa192.png">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-title" content="Quick Collection">
+        <meta name="theme-color" content="#167341">
+        <script src="quick-collection-install.js" defer></script>
+    <?php endif; ?>
     <style>
         :root { --green:#167341; --green-dark:#105b33; --ink:#1b2921; --muted:#55655b; --line:#dce6de; --soft:#f1f8f3; --surface:#f5f8f5; }
         * { box-sizing:border-box; }
         body { margin:0; min-height:100vh; color:var(--ink); background:var(--surface); font-family:Arial,Helvetica,sans-serif; }
         .shell { width:min(580px,100%); margin:0 auto; padding:calc(18px + env(safe-area-inset-top)) 14px calc(132px + env(safe-area-inset-bottom)); }
         .top { padding:0 2px 13px; }
+        .quick-collection-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; }
+        .install-help h2 { margin:0 0 6px; font-size:1rem; }
+        .install-help ol { margin:0; padding-left:20px; font-size:.9rem; line-height:1.5; }
         h1 { margin:0; font-size:1.45rem; line-height:1.2; }
         .card { margin:0 0 10px; padding:14px; border:1px solid var(--line); border-radius:13px; background:#fff; }
         .card-title { margin:0 0 10px; font-size:1rem; }
@@ -376,7 +387,7 @@ $today = date('Y-m-d');
 <body<?= $billingAdminEntry ? ' class="admin-entry"' : '' ?>>
 <?php if ($billingAdminEntry) require __DIR__ . '/../includes/top-menu.php'; ?>
 <main class="shell">
-    <header class="top">
+    <header class="top<?= $billingAdminEntry ? '' : ' quick-collection-top' ?>">
         <h1><?= $billingAdminEntry ? 'Create Invoice' : 'Quick Pooja Collection' ?></h1>
         <?php if ($billingAdminEntry): ?>
             <nav class="entry-links" aria-label="Billing shortcuts">
@@ -385,8 +396,26 @@ $today = date('Y-m-d');
                     <a class="link-button" href="invoice-list.php">Invoices &amp; dues</a>
                 <?php endif; ?>
             </nav>
+        <?php else: ?>
+            <button type="button" class="link-button" id="quickCollectionInstall" aria-controls="quickCollectionInstallHelp" aria-expanded="false" hidden>Add to Home Screen</button>
         <?php endif; ?>
     </header>
+
+    <?php if (!$billingAdminEntry): ?>
+        <section class="card install-help" id="quickCollectionInstallHelp" aria-labelledby="quickCollectionInstallTitle" hidden>
+            <h2 id="quickCollectionInstallTitle">Add Quick Collection to your Home Screen</h2>
+            <ol id="quickCollectionInstallApple" hidden>
+                <li>Open this page in Safari and tap <strong>Share</strong>. On some layouts, tap the page menu first.</li>
+                <li>Choose <strong>Add to Home Screen</strong>.</li>
+                <li>Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li>
+            </ol>
+            <ol id="quickCollectionInstallAndroid" hidden>
+                <li>Open this page in Chrome and tap the three-dot menu.</li>
+                <li>Tap <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.</li>
+                <li>Choose <strong>Install</strong> or <strong>Create shortcut</strong> and confirm.</li>
+            </ol>
+        </section>
+    <?php endif; ?>
 
     <form id="collectionForm" method="post" autocomplete="off">
         <fieldset id="entryFields">
