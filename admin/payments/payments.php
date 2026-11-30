@@ -38,11 +38,6 @@ if (!empty($_GET['search'])) {
 }
 $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
-// Pagination
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 15;
-$offset = ($page - 1) * $perPage;
-
 // Fetch customers for filter dropdown
 $customers = $pdo->query("SELECT id, name FROM customers ORDER BY name")->fetchAll();
 
@@ -78,6 +73,24 @@ if ($source_filter === 'Invoice') {
 	$unionSourceWhere = '';
 }
 
+// Count the same sources and filters as the list before selecting the page.
+$totalRows = 0;
+if ($source_filter !== 'Service Request') {
+    $totalPayments = $pdo->prepare("SELECT COUNT(*) FROM payments p LEFT JOIN customers c ON p.customer_id = c.id $whereSqlPayments");
+    $totalPayments->execute($params);
+    $totalRows += (int) $totalPayments->fetchColumn();
+}
+if ($source_filter !== 'Invoice') {
+    $totalSR = $pdo->prepare("SELECT COUNT(*) FROM service_requests sr $whereSqlSR");
+    $totalSR->execute($paramsSR);
+    $totalRows += (int) $totalSR->fetchColumn();
+}
+$perPage = 15;
+$totalPages = max(1, (int) ceil($totalRows / $perPage));
+$page = min($totalPages, max(1, (int) ($_GET['page'] ?? 1)));
+$offset = ($page - 1) * $perPage;
+$pageUrl = static fn (int $number): string => '?' . htmlspecialchars(http_build_query(array_replace($_GET, ['page' => $number])), ENT_QUOTES, 'UTF-8');
+
 // Main query: UNION payments and service_requests
 $unionSql = "
 	SELECT * FROM (
@@ -103,15 +116,6 @@ try {
 	error_log("Payments query error: " . $e->getMessage());
 }
 
-// For pagination (approximate, not exact due to UNION)
-$totalPayments = $pdo->prepare("SELECT COUNT(*) FROM payments p LEFT JOIN customers c ON p.customer_id = c.id $whereSqlPayments");
-$totalPayments->execute($params);
-$countPayments = $totalPayments->fetchColumn();
-$totalSR = $pdo->prepare("SELECT COUNT(*) FROM service_requests sr $whereSqlSR");
-$totalSR->execute($paramsSR);
-$countSR = $totalSR->fetchColumn();
-$totalRows = $countPayments + $countSR;
-$queryStr = http_build_query(array_diff_key($_GET, ['page' => '']));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -131,7 +135,7 @@ $queryStr = http_build_query(array_diff_key($_GET, ['page' => '']));
 		td { font-size: 0.95em; }
 		tr:last-child td { border-bottom:none; }
 		tr:hover { background: #f3f7fa; }
-		.pagination { margin-top:22px; text-align:right; }
+		.pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:22px; }
 		.pagination a { display:inline-block; padding:7px 14px; margin:0 2px; border-radius:4px; background:#f4f4f4; color:#800000; text-decoration:none; font-weight:600; }
 		.pagination a.active, .pagination a:hover { background:#800000; color:#fff; }
 		.filter-btn {
@@ -239,12 +243,12 @@ $queryStr = http_build_query(array_diff_key($_GET, ['page' => '']));
 		?>
 		<?php endforeach; endif; ?>
 	</table>
-	<?php if ($totalRows > $perPage): ?>
-	<div class="pagination">
-		<?php for ($p = 1; $p <= ceil($totalRows/$perPage); $p++): ?>
-			<a href="?<?= $queryStr . ($queryStr ? '&' : '') . 'page=' . $p ?>" class="<?= $p == $page ? 'active' : '' ?>"> <?= $p ?> </a>
-		<?php endfor; ?>
-	</div>
+	<?php if ($totalPages > 1): ?>
+	<nav class="pagination" aria-label="Payments pagination">
+		<?php if ($page > 1): ?><a href="<?= $pageUrl($page - 1) ?>" rel="prev">Previous</a><?php endif; ?>
+		<span>Page <?= $page ?> of <?= $totalPages ?></span>
+		<?php if ($page < $totalPages): ?><a href="<?= $pageUrl($page + 1) ?>" rel="next">Next</a><?php endif; ?>
+	</nav>
 	<?php endif; ?>
 </div>
 </body>
