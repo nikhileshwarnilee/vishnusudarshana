@@ -1,7 +1,49 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
+$isSettingsPost = $_SERVER['REQUEST_METHOD'] === 'POST';
+admin_enforce_mapped_permission($isSettingsPost ? 'edit' : 'auto');
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../helpers/token_reminders.php';
+
+$canEditReminders = vs_admin_can_access_route((int) $_SESSION['user_id'], 'token-management/booked-tokens.php', 'edit');
+$settingsMessage = $_SESSION['token_reminder_settings_message'] ?? '';
+unset($_SESSION['token_reminder_settings_message']);
+
+if ($canEditReminders) {
+    $_SESSION['token_reminder_settings_csrf'] ??= bin2hex(random_bytes(32));
+}
+
+if ($isSettingsPost) {
+    $csrf = $_POST['csrf_token'] ?? '';
+    $enabled = $_POST['reminders_enabled'] ?? '';
+    $timeSource = $_POST['reminder_time_source'] ?? '';
+
+    if (!is_string($csrf) || !hash_equals($_SESSION['token_reminder_settings_csrf'], $csrf)) {
+        http_response_code(403);
+        $settingsMessage = 'The form expired. Refresh the page and try again.';
+    } elseif (!in_array($enabled, ['0', '1'], true) || !in_array($timeSource, ['queue', 'printed'], true)) {
+        http_response_code(400);
+        $settingsMessage = 'Choose a reminder status and time source.';
+    } else {
+        try {
+            saveTokenReminderSettings($pdo, $enabled === '1', $timeSource);
+            $_SESSION['token_reminder_settings_message'] = 'WhatsApp reminder settings saved.';
+            header('Location: booked-tokens.php', true, 303);
+            exit;
+        } catch (PDOException $e) {
+            error_log('Unable to save token reminder settings: ' . $e->getMessage());
+            $settingsMessage = 'Unable to save WhatsApp reminder settings.';
+        }
+    }
+}
+
+try {
+    $reminderSettings = getTokenReminderSettings($pdo);
+} catch (PDOException $e) {
+    error_log('Unable to load token reminder settings: ' . $e->getMessage());
+    $reminderSettings = ['enabled' => false, 'time_source' => 'queue'];
+    $settingsMessage = 'Unable to load WhatsApp reminder settings.';
+}
 
 // Utility function for time formatting
 if (!function_exists('minsToTime')) {
@@ -118,7 +160,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             font-size: 1em;
             color: #444;
         }
-        #cityFilter {
+        #cityFilter, .reminder-settings select {
             padding: 8px 12px;
             border-radius: 6px;
             border: 1px solid #ddd;
@@ -145,6 +187,20 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             margin: 0;
             color: #800000;
             font-size: 1.1em;
+        }
+        .reminder-settings {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: end;
+            gap: 12px;
+        }
+        .reminder-settings label {
+            display: block;
+            margin-bottom: 4px;
+            font-weight: 600;
+        }
+        .reminder-settings-message {
+            margin: 10px 0 0;
         }
         .group-meta {
             color: #6b5b00;
@@ -272,6 +328,34 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 </div>
             </div>
         </div>
+        <section class="booking-table-group" aria-labelledby="reminderSettingsTitle">
+            <div class="group-title">
+                <h3 id="reminderSettingsTitle">WhatsApp Reminder Settings</h3>
+            </div>
+            <form method="post" action="booked-tokens.php" class="reminder-settings">
+                <div>
+                    <label for="remindersEnabled">Send WhatsApp reminders</label>
+                    <select id="remindersEnabled" name="reminders_enabled" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="1" <?= $reminderSettings['enabled'] ? 'selected' : '' ?>>On</option>
+                        <option value="0" <?= !$reminderSettings['enabled'] ? 'selected' : '' ?>>Off</option>
+                    </select>
+                </div>
+                <div id="reminderTimeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
+                    <label for="reminderTimeSource">Time shown in reminders</label>
+                    <select id="reminderTimeSource" name="reminder_time_source" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="queue" <?= $reminderSettings['time_source'] === 'queue' ? 'selected' : '' ?>>AS PER QUEUE</option>
+                        <option value="printed" <?= $reminderSettings['time_source'] === 'printed' ? 'selected' : '' ?>>AS PER TOKEN PRINTED TIME</option>
+                    </select>
+                </div>
+                <?php if ($canEditReminders): ?>
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                    <button type="submit" class="action-link">Save Reminder Settings</button>
+                <?php endif; ?>
+            </form>
+            <?php if ($settingsMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($settingsMessage) ?></p>
+            <?php endif; ?>
+        </section>
     </div>
 
     <div class="admin-container" id="bookedTokenGroups">
@@ -360,7 +444,13 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     $allCompleted = false;
                 }
             ?>
-            <button class="start-btn" data-date="<?= htmlspecialchars($date) ?>" data-city="<?= htmlspecialchars($city) ?>" <?php if ($allCompleted): ?>disabled<?php endif; ?>><?php if ($allCompleted): ?>All Completed<?php else: ?>Send Reminder<?php endif; ?></button>
+            <?php if ($canEditReminders): ?>
+                <?php
+                $canSendReminder = $reminderSettings['enabled'] && !$allCompleted;
+                $sendReminderLabel = $reminderSettings['enabled'] ? ($allCompleted ? 'All Completed' : 'Send Reminder') : 'Reminders Off';
+                ?>
+                <button type="button" class="start-btn" data-date="<?= htmlspecialchars($date) ?>" data-city="<?= htmlspecialchars($city) ?>" <?= $canSendReminder ? '' : 'disabled' ?>><?= $sendReminderLabel ?></button>
+            <?php endif; ?>
             <?php endif; ?>
         </div>
         <div class="table-wrap">
@@ -503,7 +593,13 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         var cityStorageKey = 'bookedTokensCityFilter';
         var cityFilterDropdown = document.getElementById('cityFilter');
         var tokenGroups = document.getElementById('bookedTokenGroups');
+        var remindersEnabled = document.getElementById('remindersEnabled');
+        var reminderTimeSetting = document.getElementById('reminderTimeSetting');
         var isRefreshing = false;
+
+        remindersEnabled.addEventListener('change', function() {
+            reminderTimeSetting.hidden = remindersEnabled.value !== '1';
+        });
 
         function hasCityOption(city) {
             if (!cityFilterDropdown) return false;
@@ -657,6 +753,31 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 return;
             }
 
+            if (button.classList.contains('start-btn')) {
+                if (button.disabled) return;
+
+                var date = button.getAttribute('data-date');
+                var city = button.getAttribute('data-city');
+                if (!date || !city) return;
+                if (!confirm('Send WhatsApp reminders to tokens 1-5?')) return;
+
+                postAction(
+                    'send-token-start-reminder.php',
+                    'date=' + encodeURIComponent(date) + '&location=' + encodeURIComponent(city),
+                    button,
+                    'Sending...',
+                    'Error sending reminders',
+                    cityFilterDropdown ? cityFilterDropdown.value : '',
+                    false
+                ).then(function(data) {
+                    if (data && data.success) {
+                        alert('Reminders sent to ' + data.sent_count + ' token(s)');
+                        button.style.display = 'none';
+                    }
+                });
+                return;
+            }
+
             var bookingId = button.getAttribute('data-booking-id');
             if (!bookingId) return;
 
@@ -688,34 +809,6 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
 
             if (button.classList.contains('unskip-btn')) {
                 postAction('skip-booking.php', 'id=' + encodeURIComponent(bookingId) + '&unskip=1', button, 'Saving...', 'Failed to unskip booking.');
-                return;
-            }
-
-            if (button.classList.contains('start-btn')) {
-                if (button.disabled) {
-                    alert('All tokens 1-5 are completed.');
-                    return;
-                }
-
-                var date = button.getAttribute('data-date');
-                var city = button.getAttribute('data-city');
-                if (!date || !city) return;
-                if (!confirm('Send revised time reminders to tokens 1-5?')) return;
-
-                postAction(
-                    'send-token-start-reminder.php',
-                    'date=' + encodeURIComponent(date) + '&location=' + encodeURIComponent(city),
-                    button,
-                    'Sending...',
-                    'Error sending reminders',
-                    cityFilterDropdown ? cityFilterDropdown.value : '',
-                    false
-                ).then(function(data) {
-                    if (data && data.success) {
-                        alert('Reminders sent to ' + data.sent_count + ' token(s)');
-                        button.style.display = 'none';
-                    }
-                });
             }
         });
     })();

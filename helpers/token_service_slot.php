@@ -39,23 +39,23 @@ function parseTokenSlotMinutes(string $timeValue): ?int
     return ($hours * 60) + $minutes;
 }
 
-function calculateEstimatedServiceSlot(PDO $pdo, string $tokenDate, string $location, int $tokenNo, array $slot): string
+function getTokenSlotDurationMinutes(array $slot): int
 {
-    if ($tokenNo <= 0) {
-        return '-';
-    }
-
     $fromMins = parseTokenSlotMinutes((string) ($slot['from_time'] ?? ''));
     $toMins = parseTokenSlotMinutes((string) ($slot['to_time'] ?? ''));
     $totalTokens = (int) ($slot['total_tokens'] ?? 0);
 
     if ($fromMins === null || $toMins === null || $toMins <= $fromMins || $totalTokens <= 0) {
-        return '-';
+        return 0;
     }
 
-    $diffMins = $toMins - $fromMins;
-    $perTokenMins = (int) floor($diffMins / $totalTokens);
-    if ($perTokenMins <= 0) {
+    return intdiv($toMins - $fromMins, $totalTokens);
+}
+
+function calculateEstimatedServiceSlot(PDO $pdo, string $tokenDate, string $location, int $tokenNo, array $slot, ?int $baseMinutes = null): string
+{
+    $perTokenMins = getTokenSlotDurationMinutes($slot);
+    if ($tokenNo <= 0 || $perTokenMins <= 0) {
         return '-';
     }
 
@@ -72,8 +72,9 @@ function calculateEstimatedServiceSlot(PDO $pdo, string $tokenDate, string $loca
         $rowIndex = 0;
     }
 
-    $startMins = $fromMins + ($rowIndex * $perTokenMins);
-    $endMins = $fromMins + (($rowIndex + 1) * $perTokenMins);
+    $baseMinutes = $baseMinutes ?? parseTokenSlotMinutes((string) $slot['from_time']);
+    $startMins = $baseMinutes + ($rowIndex * $perTokenMins);
+    $endMins = $startMins + $perTokenMins;
 
     return formatTokenSlotMinutes($startMins) . ' - ' . formatTokenSlotMinutes($endMins);
 }
