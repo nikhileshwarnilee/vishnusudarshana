@@ -33,13 +33,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
             // Send WhatsApp notification using AiSensy
             require_once __DIR__ . '/../../helpers/send_whatsapp.php';
+            require_once __DIR__ . '/../../helpers/token_service_slot.php';
             $waResult = sendWhatsAppMessage(
                 $mobile,
                 'token_booking_confirmation',
                 [
                     'name' => $name,
                     'date' => $token_date,
-                    'time' => $service_time,
+                    'time' => getBookingEstimatedServiceSlot($pdo, $token_date, $location, $nextTokenNo),
                     'token_no' => $nextTokenNo
                 ]
             );
