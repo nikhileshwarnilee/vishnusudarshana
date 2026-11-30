@@ -97,6 +97,7 @@ define('WHATSAPP_TEMPLATES', [
     , 'ADMIN_SERVICES_ALERT' => 'Admin Service Alert'
     , 'token_update_marathi' => 'Token Update Marathi'
     , 'token_update_telugu' => 'Token Update Telugu'
+    , 'birthday_wish' => 'birthday wishes'
 ]);
 
 /**
@@ -173,6 +174,7 @@ define('WHATSAPP_TEMPLATE_VARIABLES', [
     , 'ADMIN_SERVICES_ALERT' => ['customer_name', 'customer_mobile', 'category', 'products_list', 'tracking_id']
     , 'token_update_marathi' => ['name', 'token_no', 'revised_slot', 'current_token']
     , 'token_update_telugu' => ['name', 'token_no', 'revised_slot', 'current_token']
+    , 'birthday_wish' => ['name']
 ]);
 
 /**

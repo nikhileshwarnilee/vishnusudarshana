@@ -1,15 +1,62 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
+$isBirthdayOptInPost = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['birthday_opt_in']);
+admin_enforce_mapped_permission($isBirthdayOptInPost ? 'edit' : 'auto');
 // admin/cif/clients.php
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../helpers/cif_birthday_whatsapp.php';
 
-$msg = '';
+$msg = $_SESSION['cif_birthday_message'] ?? '';
+unset($_SESSION['cif_birthday_message']);
 $edit_id = isset($_GET['edit']) ? (int)$_GET['edit'] : 0;
 $edit_client = null;
+$birthdaysOnly = ($_GET['birthdays'] ?? '') === 'today';
+$search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
+$canEditBirthdayOptIn = vs_admin_can_access_route((int) $_SESSION['user_id'], 'cif/clients.php', 'edit');
+$clientsUrl = static function (bool $birthdays, string $search = '', int $page = 1): string {
+    $params = [];
+    if ($birthdays) {
+        $params['birthdays'] = 'today';
+    }
+    if ($search !== '') {
+        $params['search'] = $search;
+    }
+    if ($page > 1) {
+        $params['page'] = $page;
+    }
+    return 'clients.php' . ($params ? '?' . http_build_query($params) : '');
+};
+
+if ($canEditBirthdayOptIn) {
+    $_SESSION['cif_birthday_csrf'] ??= bin2hex(random_bytes(32));
+}
+
+if ($isBirthdayOptInPost) {
+    $csrf = $_POST['csrf_token'] ?? '';
+    $optIn = $_POST['birthday_opt_in'];
+    if (!$canEditBirthdayOptIn || !is_string($csrf) || !hash_equals($_SESSION['cif_birthday_csrf'], $csrf)) {
+        http_response_code(403);
+        $msg = 'The form expired. Refresh the page and try again.';
+    } elseif (!in_array($optIn, ['0', '1'], true)) {
+        http_response_code(400);
+        $msg = 'Choose a valid WhatsApp birthday preference.';
+    } else {
+        $clientId = (int) ($_POST['birthday_client_id'] ?? 0);
+        $profile = getCifClientProfiles($pdo)[$clientId] ?? [];
+        $phone = $profile['whatsapp_number'] ?? '';
+        if ($phone === '' || ($_POST['birthday_phone'] ?? '') !== $phone) {
+            $msg = 'The client mobile number changed. Refresh the page and try again.';
+        } else {
+            setCifBirthdayOptIn($pdo, $phone, $optIn === '1');
+            $_SESSION['cif_birthday_message'] = $optIn === '1' ? 'Birthday WhatsApp opt-in recorded.' : 'Birthday WhatsApp opt-in removed.';
+            header('Location: ' . $clientsUrl($birthdaysOnly, $search, max(1, (int) ($_GET['page'] ?? 1))), true, 303);
+            exit;
+        }
+    }
+}
 
 // Handle add or update
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['name'])) {
+if (!$isBirthdayOptInPost && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['name'])) {
     $name = trim($_POST['name']);
     $mobile = trim($_POST['mobile'] ?? '');
     $address = trim($_POST['address'] ?? '');
@@ -51,24 +98,14 @@ if ($edit_id > 0) {
     $edit_client = $stmt->fetch();
 }
 
-// Pagination and search logic
-$page = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
-$search = isset($_GET['search']) ? trim($_GET['search']) : '';
+$profiles = getCifClientProfiles($pdo);
+$todayBirthdays = cifClientsWithBirthday($profiles, cifBirthdayToday());
+$optIns = getCifBirthdayOptIns($pdo);
+$matchingClients = cifClientsMatchingSearch($birthdaysOnly ? $todayBirthdays : $profiles, $search);
 $perPage = 10;
-$where = '';
-$params = [];
-if ($search !== '') {
-    $where = "WHERE name LIKE :q OR mobile LIKE :q OR address LIKE :q OR birth_place LIKE :q";
-    $params['q'] = "%$search%";
-}
-$countStmt = $pdo->prepare("SELECT COUNT(*) FROM cif_clients $where");
-$countStmt->execute($params);
-$total_clients = (int)$countStmt->fetchColumn();
-$total_pages = max(1, ceil($total_clients / $perPage));
-$offset = ($page - 1) * $perPage;
-$listStmt = $pdo->prepare("SELECT * FROM cif_clients $where ORDER BY id DESC LIMIT $perPage OFFSET $offset");
-$listStmt->execute($params);
-$clients = $listStmt->fetchAll();
+$total_pages = max(1, (int) ceil(count($matchingClients) / $perPage));
+$page = min($total_pages, max(1, (int) ($_GET['page'] ?? 1)));
+$clients = array_slice($matchingClients, ($page - 1) * $perPage, $perPage);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -82,7 +119,9 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .admin-container { max-width: 1400px; margin: 0 auto; padding: 24px 12px; }
 h1 { color: #800000; margin-bottom: 18px; }
 .summary-cards { display: flex; gap: 18px; margin-bottom: 24px; flex-wrap: wrap; }
-.summary-card { flex: 1 1 180px; background: #fffbe7; border-radius: 14px; padding: 16px; text-align: center; box-shadow: 0 2px 8px #e0bebe22; }
+.summary-card { flex: 1 1 180px; background: #fffbe7; border-radius: 14px; padding: 16px; text-align: center; box-shadow: 0 2px 8px #e0bebe22; text-decoration: none; }
+.summary-card[aria-current="true"], .summary-card:hover { outline: 2px solid #800000; }
+.birthday-opt-in-form { display: inline-block; margin-left: 5px; }
 .summary-count { font-size: 2.2em; font-weight: 700; color: #800000; }
 .summary-label { font-size: 1em; color: #444; }
 @media (max-width: 700px) { .summary-cards { flex-direction: column; } }
@@ -105,10 +144,14 @@ table tbody tr:hover { background: #f3f7fa; }
 <div class="admin-container">
     <h1>CIF Clients</h1>
     <div class="summary-cards">
-        <div class="summary-card">
-            <div class="summary-count"><?= $total_clients ?></div>
-            <div class="summary-label">Clients</div>
-        </div>
+        <a class="summary-card" href="<?= htmlspecialchars($clientsUrl(false)) ?>" <?= !$birthdaysOnly ? 'aria-current="true"' : '' ?>>
+            <div class="summary-count"><?= count($profiles) ?></div>
+            <div class="summary-label">All Clients</div>
+        </a>
+        <a class="summary-card" href="<?= htmlspecialchars($clientsUrl(true)) ?>" <?= $birthdaysOnly ? 'aria-current="true"' : '' ?>>
+            <div class="summary-count"><?= count($todayBirthdays) ?></div>
+            <div class="summary-label">Today’s Birthdays</div>
+        </a>
     </div>
     <div style="background:#fff;padding:24px;border-radius:12px;box-shadow:0 2px 8px rgba(139,21,56,0.08);">
         <h2 style="color:var(--maroon);"> <?= $edit_client ? 'Edit Client' : 'Add Client' ?> </h2>
@@ -135,8 +178,9 @@ table tbody tr:hover { background: #f3f7fa; }
                 <a href="clients.php" style="padding:10px 22px;background:#6c757d;color:#fff;border:none;border-radius:6px;font-weight:600;text-decoration:none;">Cancel</a>
             <?php endif; ?>
         </form>
-        <h2 style="color:#800000;">Clients List</h2>
-        <form id="clientsSearchForm" class="filter-bar" onsubmit="return false;" style="margin-bottom:18px;gap:12px;align-items:center;">
+        <h2 style="color:#800000;"><?= $birthdaysOnly ? 'Today’s Birthdays' : 'Clients List' ?></h2>
+        <form id="clientsSearchForm" method="get" action="clients.php" class="filter-bar" style="margin-bottom:18px;gap:12px;align-items:center;">
+            <?php if ($birthdaysOnly): ?><input type="hidden" name="birthdays" value="today"><?php endif; ?>
             <input type="text" name="search" id="searchInput" value="<?= htmlspecialchars($search) ?>" placeholder="Search clients..." style="min-width:220px;padding:7px 12px;border-radius:6px;font-size:1em;border:1px solid #ddd;">
             <button type="submit" class="btn-main">Search</button>
         </form>
@@ -151,12 +195,13 @@ table tbody tr:hover { background: #f3f7fa; }
                     <th style="padding:12px 10px;">DOB</th>
                     <th style="padding:12px 10px;">Birth Time</th>
                     <th style="padding:12px 10px;">Birth Place</th>
+                    <th style="padding:12px 10px;">WhatsApp Birthday Wishes</th>
                     <th style="padding:12px 10px;">Actions</th>
                 </tr>
             </thead>
             <tbody>
                 <?php if (empty($clients)): ?>
-                    <tr><td colspan="8" style="text-align:center;color:#777;padding:24px;">No clients found.</td></tr>
+                    <tr><td colspan="9" style="text-align:center;color:#777;padding:24px;"><?= $birthdaysOnly && $search === '' ? 'No birthdays today.' : 'No clients found.' ?></td></tr>
                 <?php else: foreach ($clients as $c): ?>
                     <tr id="client-row-<?= (int)$c['id'] ?>">
                         <td style="padding:10px;"> <?= (int)$c['id'] ?> </td>
@@ -173,8 +218,8 @@ table tbody tr:hover { background: #f3f7fa; }
                             <input type="text" name="address" value="<?= htmlspecialchars($c['address']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:140px;" form="client-form-<?= (int)$c['id'] ?>">
                         </td>
                         <td style="padding:10px;">
-                            <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars($c['dob']) ?> </span>
-                            <input type="date" name="dob" value="<?= htmlspecialchars($c['dob']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:130px;" form="client-form-<?= (int)$c['id'] ?>">
+                            <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars((string) $c['dob']) ?> </span>
+                            <input type="date" name="dob" value="<?= htmlspecialchars((string) $c['dob']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:130px;" form="client-form-<?= (int)$c['id'] ?>">
                         </td>
                         <td style="padding:10px;">
                             <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars($c['birth_time']) ?> </span>
@@ -183,6 +228,22 @@ table tbody tr:hover { background: #f3f7fa; }
                         <td style="padding:10px;">
                             <span class="client-view-<?= (int)$c['id'] ?>"> <?= htmlspecialchars($c['birth_place']) ?> </span>
                             <input type="text" name="birth_place" value="<?= htmlspecialchars($c['birth_place']) ?>" class="client-edit-<?= (int)$c['id'] ?>" style="display:none;padding:6px 10px;border-radius:6px;border:1px solid #ccc;font-size:0.9em;width:120px;" form="client-form-<?= (int)$c['id'] ?>">
+                        </td>
+                        <td style="padding:10px;">
+                            <?php if ($c['whatsapp_number'] !== ''): ?>
+                                <?php $optedIn = isset($optIns[$c['whatsapp_number']]); ?>
+                                <?= $optedIn ? 'Opted in' : 'No opt-in recorded' ?>
+                                <?php if ($canEditBirthdayOptIn): ?>
+                                    <form method="post" action="<?= htmlspecialchars($clientsUrl($birthdaysOnly, $search, $page)) ?>" class="birthday-opt-in-form">
+                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['cif_birthday_csrf']) ?>">
+                                        <input type="hidden" name="birthday_client_id" value="<?= (int) $c['id'] ?>">
+                                        <input type="hidden" name="birthday_phone" value="<?= htmlspecialchars($c['whatsapp_number']) ?>">
+                                        <button type="submit" name="birthday_opt_in" value="<?= $optedIn ? '0' : '1' ?>"><?= $optedIn ? 'Remove opt-in' : 'Record opt-in' ?></button>
+                                    </form>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                No valid mobile
+                            <?php endif; ?>
                         </td>
                         <td style="padding:10px;">
                             <span class="client-view-<?= (int)$c['id'] ?>">
@@ -201,31 +262,28 @@ table tbody tr:hover { background: #f3f7fa; }
         </table>
         <div style="margin-top:18px;text-align:center;">
             <?php
-            $maxPagesToShow = 7;
             $startPage = max(1, $page - 2);
             $endPage = min($total_pages, $page + 2);
-            if ($startPage > 1) {
-                echo '<a href="#" class="page-link" data-page="1" style="display:inline-block;padding:8px 14px;margin:0 2px;border-radius:6px;background:' . (1 == $page ? '#800000' : '#f9eaea') . ';color:' . (1 == $page ? '#fff' : '#800000') . ';font-weight:600;text-decoration:none;">1</a>';
-                if ($startPage > 2) echo '<span style="padding:8px 6px;">...</span>';
-            }
-            for ($i = $startPage; $i <= $endPage; $i++) {
-                echo '<a href="#" class="page-link" data-page="' . $i . '" style="display:inline-block;padding:8px 14px;margin:0 2px;border-radius:6px;background:' . ($i == $page ? '#800000' : '#f9eaea') . ';color:' . ($i == $page ? '#fff' : '#800000') . ';font-weight:600;text-decoration:none;">' . $i . '</a>';
-            }
-            if ($endPage < $total_pages) {
-                if ($endPage < $total_pages - 1) echo '<span style="padding:8px 6px;">...</span>';
-                echo '<a href="#" class="page-link" data-page="' . $total_pages . '" style="display:inline-block;padding:8px 14px;margin:0 2px;border-radius:6px;background:' . ($total_pages == $page ? '#800000' : '#f9eaea') . ';color:' . ($total_pages == $page ? '#fff' : '#800000') . ';font-weight:600;text-decoration:none;">' . $total_pages . '</a>';
-            }
+            $pageLinks = array_unique(array_merge([1], range($startPage, $endPage), [$total_pages]));
+            $previousPage = 0;
             ?>
+            <?php foreach ($pageLinks as $pageNumber): ?>
+                <?php if ($pageNumber > $previousPage + 1): ?><span aria-hidden="true">&hellip;</span><?php endif; ?>
+                <a href="<?= htmlspecialchars($clientsUrl($birthdaysOnly, $search, $pageNumber)) ?>" class="page-link<?= $pageNumber === $page ? ' active' : '' ?>" data-page="<?= $pageNumber ?>" <?= $pageNumber === $page ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a>
+                <?php $previousPage = $pageNumber; ?>
+            <?php endforeach; ?>
         </div>
         </div>
     </div>
 </div>
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script>
+var clientsRequest;
 function loadClientsAjax(page) {
     var data = $('#clientsSearchForm').serialize();
     if (page) data += '&page=' + page;
-    $.get(window.location.pathname, data + '&ajax=1', function(res) {
+    if (clientsRequest) clientsRequest.abort();
+    clientsRequest = $.get(window.location.pathname, data, function(res) {
         var html = $(res).find('#clientsAjaxResult').html();
         $('#clientsAjaxResult').html(html);
     });
@@ -247,7 +305,6 @@ document.addEventListener('DOMContentLoaded', function() {
   var resultsBox = document.getElementById('clientSearchResults');
   if (!nameInput || !resultsBox) return;
 
-  let lastQuery = '';
   let hideTimeout;
 
   nameInput.addEventListener('input', function() {
@@ -257,18 +314,25 @@ document.addEventListener('DOMContentLoaded', function() {
       resultsBox.innerHTML = '';
       return;
     }
-    lastQuery = q;
     fetch('ajax_search_clients.php?q=' + encodeURIComponent(q))
       .then(r => r.json())
       .then(list => {
-        if (nameInput.value.trim() !== lastQuery) return;
+        if (nameInput.value.trim() !== q) return;
+        resultsBox.replaceChildren();
         if (!list.length) {
-          resultsBox.innerHTML = '<div style="padding:8px;color:#888;">No matches found</div>';
+          resultsBox.textContent = 'No matches found';
         } else {
-          resultsBox.innerHTML = list.map(c => {
-            let mobile = c.mobile ? ` <span style='color:#888;font-size:0.95em;'>(${c.mobile})</span>` : '';
-            return `<div style="padding:8px;cursor:pointer;" onclick="document.getElementById('clientNameInput').value='${c.name.replace(/'/g, '\'')}'">${c.name}${mobile}</div>`;
-          }).join('');
+          list.forEach(c => {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.style.cssText = 'display:block;width:100%;padding:8px;text-align:left;';
+            option.textContent = c.mobile ? c.name + ' (' + c.mobile + ')' : c.name;
+            option.addEventListener('click', function() {
+              nameInput.value = c.name;
+              resultsBox.style.display = 'none';
+            });
+            resultsBox.append(option);
+          });
         }
         resultsBox.style.display = 'block';
       });

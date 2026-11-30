@@ -215,7 +215,7 @@ function formatWhatsAppPhone($phone, $countryCode = null, $customCountryCode = n
     }
 
     // If number is still local-length, use default country code.
-    if (strlen($phoneDigits) === 10) {
+    if (!$hasExplicitIntlPrefix && strlen($phoneDigits) === 10) {
         $phoneDigits = $defaultCountryCodeDigits . $phoneDigits;
     }
 
