@@ -1,163 +1,270 @@
 <?php
-require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
-// invoice-list.php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-if (!isset($_SESSION['user_id'])) {
-	header('Location: ../login.php');
-	exit;
-}
+require_once __DIR__ . '/../includes/permissions.php';
+admin_enforce_mapped_permission('view');
 require_once __DIR__ . '/../../config/db.php';
 
-// Fetch customers for filter dropdown
-$customers = $pdo->query("SELECT id, name FROM customers ORDER BY name")->fetchAll();
+$billingUserId = (int) $_SESSION['user_id'];
+$canViewInvoices = vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'view');
+$canViewDues = vs_admin_user_has_permission($billingUserId, 'Billing', 'Customer Dues', 'view');
+$canManageDues = $canViewDues && vs_admin_user_has_permission($billingUserId, 'Billing', 'Customer Dues', 'edit');
+$canEditInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'edit');
+$canDeleteInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'delete');
+$canViewPayments = vs_admin_user_has_permission($billingUserId, 'Billing', 'All Payments', 'view');
+$canCreateInvoice = vs_admin_user_has_permission($billingUserId, 'Billing', 'Create Invoice', 'view');
 
+$isDues = $canViewDues && (($_GET['view'] ?? '') === 'dues' || !$canViewInvoices);
+$view = $isDues ? 'dues' : 'invoices';
+$search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
+$customerId = max(0, (int) ($_GET['customer_id'] ?? 0));
+$readDate = static function ($value): string {
+    if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
+        return '';
+    }
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    return $date && $date->format('Y-m-d') === $value ? $value : '';
+};
+$from = $readDate($_GET['from_date'] ?? '');
+$to = $readDate($_GET['to_date'] ?? '');
+$status = $_GET['status'] ?? ($isDues ? 'pending' : 'all');
+if (!in_array($status, ['all', 'pending', 'paid'], true)) {
+    $status = $isDues ? 'pending' : 'all';
+}
 
-// Handle filters
+$filters = ['view' => $view, 'search' => $search, 'from_date' => $from, 'to_date' => $to, 'customer_id' => $customerId, 'status' => $status];
+$billingUrl = static function (array $changes = []) use ($filters): string {
+    $params = array_filter(array_replace($filters, $changes), static fn ($value) => $value !== '' && $value !== 0);
+    return 'invoice-list.php?' . http_build_query($params);
+};
+$esc = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$money = static fn ($value): string => '₹' . number_format((float) $value, 2);
+$queryBilling = static function (string $sql, array $params = []) use ($pdo): PDOStatement {
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return $stmt;
+};
+
 $where = [];
 $params = [];
-if (!empty($_GET['customer_id'])) {
-	$where[] = 'i.customer_id = ?';
-	$params[] = (int)$_GET['customer_id'];
+if ($customerId > 0) {
+    $where[] = $isDues ? 'c.id = ?' : 'i.customer_id = ?';
+    $params[] = $customerId;
 }
-if (!empty($_GET['from_date'])) {
-	$where[] = 'i.invoice_date >= ?';
-	$params[] = $_GET['from_date'];
+if ($from !== '') {
+    $where[] = 'i.invoice_date >= ?';
+    $params[] = $from;
 }
-if (!empty($_GET['to_date'])) {
-	$where[] = 'i.invoice_date <= ?';
-	$params[] = $_GET['to_date'];
+if ($to !== '') {
+    $where[] = 'i.invoice_date <= ?';
+    $params[] = $to;
 }
-if (!empty($_GET['search'])) {
-	$where[] = "(
-		c.name LIKE ? OR
-		i.notes LIKE ? OR
-		i.id IN (SELECT invoice_id FROM invoice_items WHERE product_name LIKE ?)
-	)";
-	$searchTerm = '%' . $_GET['search'] . '%';
-	array_push($params, $searchTerm, $searchTerm, $searchTerm);
+if ($search !== '') {
+    $terms = ['c.name LIKE ?', 'c.mobile LIKE ?', 'c.address LIKE ?'];
+    $like = '%' . $search . '%';
+    array_push($params, $like, $like, $like);
+    if (!$isDues) {
+        $terms[] = 'i.notes LIKE ?';
+        $terms[] = 'EXISTS (SELECT 1 FROM invoice_items si WHERE si.invoice_id = i.id AND si.product_name LIKE ?)';
+        array_push($params, $like, $like);
+        if (preg_match('/^(?:INV[-# ]*)?#?(\d+)$/iD', $search, $idMatch)) {
+            $terms[] = 'i.id = ?';
+            $params[] = (int) $idMatch[1];
+        }
+    }
+    $where[] = '(' . implode(' OR ', $terms) . ')';
 }
-$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
-
-// Pagination
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 10;
+$whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+$balanceSql = 'GREATEST(COALESCE(i.total_amount, 0) - COALESCE(i.paid_amount, 0), 0)';
+if ($isDues) {
+    $records = "SELECT c.id AS customer_id, c.name AS customer_name, c.mobile, c.address,
+        COUNT(i.id) AS invoice_count, COALESCE(SUM(i.total_amount), 0) AS billed,
+        COALESCE(SUM(i.paid_amount), 0) AS paid, SUM($balanceSql) AS balance
+        FROM customers c LEFT JOIN invoices i ON i.customer_id = c.id
+        $whereSql GROUP BY c.id, c.name, c.mobile, c.address";
+    $order = 'balance DESC, customer_name ASC, customer_id ASC';
+} else {
+    $records = "SELECT i.id, i.customer_id, i.invoice_date, i.notes, i.total_qty, i.total_amount AS billed,
+        COALESCE(i.paid_amount, 0) AS paid, $balanceSql AS balance,
+        c.name AS customer_name, c.mobile,
+        (SELECT GROUP_CONCAT(ii.product_name ORDER BY ii.id SEPARATOR ', ') FROM invoice_items ii WHERE ii.invoice_id = i.id) AS items
+        FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id $whereSql";
+    $order = 'invoice_date DESC, id DESC';
+}
+$statusSql = $status === 'pending' ? ' WHERE balance > 0' : ($status === 'paid' ? ' WHERE balance = 0' : '');
+$resultsSql = "FROM ($records) AS billing_records$statusSql";
+$billingTotals = $queryBilling("SELECT COUNT(*) AS row_count, COALESCE(SUM(billed), 0) AS billed,
+    COALESCE(SUM(paid), 0) AS paid, COALESCE(SUM(balance), 0) AS balance $resultsSql", $params)->fetch(PDO::FETCH_ASSOC);
+$perPage = 15;
+$totalPages = max(1, (int) ceil($billingTotals['row_count'] / $perPage));
+$page = min($totalPages, max(1, (int) ($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $perPage;
-
-// Always join customers for search to avoid SQL error
-$join = "LEFT JOIN customers c ON i.customer_id = c.id";
-
-$total = $pdo->prepare("SELECT COUNT(*) FROM invoices i $join $whereSql");
-$total->execute($params);
-$totalRows = $total->fetchColumn();
-
-$sql = "SELECT i.*, c.name as customer_name FROM invoices i $join $whereSql ORDER BY i.invoice_date DESC, i.id DESC LIMIT $perPage OFFSET $offset";
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$invoices = $stmt->fetchAll();
-
-// For pagination links
-$queryStr = http_build_query(array_diff_key($_GET, ['page' => '']));
-
+$billingRows = $queryBilling("SELECT * $resultsSql ORDER BY $order LIMIT $perPage OFFSET $offset", $params)->fetchAll(PDO::FETCH_ASSOC);
+$billingCustomers = $queryBilling('SELECT id, name, mobile FROM customers ORDER BY name ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+$today = date('Y-m-d');
+$todayCollected = $canViewDues || $canViewPayments
+    ? $queryBilling('SELECT COALESCE(SUM(paid_amount), 0) FROM payments WHERE paid_date = ?', [$today])->fetchColumn() : null;
+$notice = [
+    'updated' => 'Invoice updated.',
+    'deleted' => 'Invoice deleted.',
+    'notfound' => 'Invoice could not be found.',
+    'collected' => 'Payment recorded.',
+][is_string($_GET['msg'] ?? null) ? $_GET['msg'] : ''] ?? '';
 ?>
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-	<meta charset="UTF-8">
-	<title>Invoice List</title>
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<link rel="stylesheet" href="../../assets/css/style.css">
-	<link rel="stylesheet" href="../includes/responsive-tables.css">
-	<style>
-		body { margin: 0; background: #f7f7fa; font-family: 'Segoe UI', Arial, sans-serif; }
-		.invoice-list-container { background:#fff; border-radius:12px; box-shadow:0 2px 12px rgba(128,0,0,0.07); padding:32px 24px; max-width:1400px; margin:32px auto; }
-		h1 { color:#800000; margin-bottom:18px; font-size:1.5em; }
-		.page-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
-		.quick-collection-link { display:inline-flex; align-items:center; justify-content:center; padding:9px 14px; border-radius:6px; color:#fff; background:#16803c; text-decoration:none; font-weight:700; }
-		.quick-collection-link:hover { background:#106a31; color:#fff; }
-		.filter-bar { display:flex; gap:18px; flex-wrap:wrap; align-items:center; margin-bottom:22px; }
-		.filter-bar label { font-weight:600; color:#333; margin-right:6px; }
-		.filter-bar input, .filter-bar select { padding:8px 10px; border:1px solid #ccc; border-radius:4px; }
-		table { width:100%; border-collapse:collapse; margin-top:10px; table-layout: auto; font-size: 0.85em; }
-		th, td { padding:8px 6px; border-bottom:1px solid #f3caca; text-align:left; white-space: nowrap; }
-		th { background:#f9eaea; color:#800000; font-weight:600; font-size: 0.9em; }
-		td { font-size: 0.95em; }
-		tbody tr:hover { background: #f3f7fa; }
-		tr:last-child td { border-bottom:none; }
-		.action-btn { padding:7px 16px; border:none; border-radius:4px; font-weight:600; cursor:pointer; margin-right:6px; text-decoration: none; }
-		.view-btn { background:#007bff; color:#fff; }
-		.edit-btn { background:#ffc107; color:#333; }
-		.delete-btn { background:#dc3545; color:#fff; }
-		.pagination { margin-top:22px; text-align:right; }
-		.pagination a { display:inline-block; padding:7px 14px; margin:0 2px; border-radius:4px; background:#f4f4f4; color:#800000; text-decoration:none; font-weight:600; }
-		.pagination a.active, .pagination a:hover { background:#800000; color:#fff; }
-		@media (max-width: 1200px) {
-			table { overflow-x: auto; display: block; }
-		}
-	</style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Invoices &amp; Dues</title>
+    <link rel="stylesheet" href="billing-workspace.css">
+    <script src="billing-workspace.js" defer></script>
 </head>
 <body>
 <?php require_once __DIR__ . '/../includes/top-menu.php'; ?>
-<div class="invoice-list-container">
-	<div class="page-head"><h1 style="margin:0; color:#800000; font-size:1.5em;">Invoices</h1><a class="quick-collection-link" href="quick-collection.php">Quick Collection</a></div>
-	<form class="filter-bar" method="get" style="flex-wrap:wrap;">
-		<input type="text" name="search" placeholder="Search invoice, customer, product..." value="<?= htmlspecialchars($_GET['search'] ?? '') ?>" style="min-width:180px;">
-		<label for="from_date">From:</label>
-		<input type="date" name="from_date" id="from_date" value="<?= htmlspecialchars($_GET['from_date'] ?? '') ?>">
-		<label for="to_date">To:</label>
-		<input type="date" name="to_date" id="to_date" value="<?= htmlspecialchars($_GET['to_date'] ?? '') ?>">
-		<label for="customer_id">Customer:</label>
-		<select name="customer_id" id="customer_id">
-			<option value="">All</option>
-			<?php foreach ($customers as $c): ?>
-				<option value="<?= $c['id'] ?>" <?= (isset($_GET['customer_id']) && $_GET['customer_id'] == $c['id']) ? 'selected' : '' ?>><?= htmlspecialchars($c['name']) ?></option>
-			<?php endforeach; ?>
-		</select>
-		<button type="submit" class="action-btn view-btn" style="margin-left:10px;">Filter</button>
-	</form>
-	<table>
-		<tr>
-			<th>Invoice Number</th>
-			<th>Date</th>
-			<th>Customer</th>
-			<th>Total Qty</th>
-			<th>Total Amount</th>
-			<th>Paid</th>
-			<th>Balance</th>
-			<th>Note</th>
-			<th>Actions</th>
-		</tr>
-		<?php if (empty($invoices)): ?>
-			<tr><td colspan="9" style="text-align:center; color:#888;">No invoices found.</td></tr>
-		<?php else: foreach ($invoices as $inv): ?>
-			<tr>
-				<td><?= $inv['id'] ?></td>
-				<td><?= htmlspecialchars($inv['invoice_date']) ?></td>
-				<td><?= htmlspecialchars($inv['customer_name']) ?></td>
-				<td><?= $inv['total_qty'] ?></td>
-				<td>&#8377;<?= number_format($inv['total_amount'],2) ?></td>
-				<td>&#8377;<?= number_format((float)($inv['paid_amount'] ?? 0),2) ?></td>
-				<td style="color:<?= ((float)$inv['total_amount'] - (float)($inv['paid_amount'] ?? 0)) > 0 ? '#b30000' : '#228b22' ?>; font-weight:600;">&#8377;<?= number_format(max(0, (float)$inv['total_amount'] - (float)($inv['paid_amount'] ?? 0)),2) ?></td>
-				<td><?= htmlspecialchars($inv['notes']) ?></td>
-				<td>
-					<a href="view-invoice.php?id=<?= $inv['id'] ?>" class="action-btn view-btn">View</a>
-					<a href="delete-invoice.php?id=<?= $inv['id'] ?>" class="action-btn delete-btn" onclick="return confirm('Delete this invoice?')">Delete</a>
-				</td>
-			</tr>
-		<?php endforeach; endif; ?>
-	</table>
-	<?php if ($totalRows > $perPage): ?>
-	<div class="pagination">
-		<?php for ($p = 1; $p <= ceil($totalRows/$perPage); $p++): ?>
-			<a href="?<?= $queryStr . ($queryStr ? '&' : '') . 'page=' . $p ?>" class="<?= $p == $page ? 'active' : '' ?>"> <?= $p ?> </a>
-		<?php endfor; ?>
-	</div>
-	<?php endif; ?>
-</div>
+<main class="billing">
+    <header class="billing-header">
+        <h1>Invoices &amp; Dues</h1>
+        <div class="billing-actions">
+            <?php if ($canViewPayments): ?><a class="billing-button" href="payments.php">All payments</a><?php endif; ?>
+            <?php if ($canCreateInvoice): ?><a class="billing-button primary" href="create-invoice.php">Create invoice</a><?php endif; ?>
+        </div>
+    </header>
+
+    <div id="billingFeedback" class="billing-feedback" role="status" <?= $notice === '' ? 'hidden' : '' ?>><?= $esc($notice) ?></div>
+
+    <section class="billing-metrics" aria-label="Billing totals">
+        <div><span>Billed</span><strong><?= $money($billingTotals['billed']) ?></strong></div>
+        <div><span>Paid</span><strong><?= $money($billingTotals['paid']) ?></strong></div>
+        <div><span>Outstanding</span><strong class="billing-outstanding"><?= $money($billingTotals['balance']) ?></strong></div>
+        <?php if ($todayCollected !== null): ?><div><span>Collected today</span><strong><?= $money($todayCollected) ?></strong></div><?php endif; ?>
+    </section>
+
+    <section class="billing-card">
+        <div class="billing-toolbar">
+            <nav class="billing-tabs" aria-label="Billing views">
+                <?php if ($canViewInvoices): ?><a href="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all'])) ?>" <?= !$isDues ? 'aria-current="page"' : '' ?>>Invoices</a><?php endif; ?>
+                <?php if ($canViewDues): ?><a href="<?= $esc($billingUrl(['view' => 'dues', 'status' => 'pending'])) ?>" <?= $isDues ? 'aria-current="page"' : '' ?>>Customer dues</a><?php endif; ?>
+            </nav>
+            <?php if ($isDues && $canManageDues): ?><button type="button" class="billing-button" data-billing-action="remind-all">Remind all with dues</button><?php endif; ?>
+        </div>
+
+        <form class="billing-filters" method="get" action="invoice-list.php">
+            <input type="hidden" name="view" value="<?= $view ?>">
+            <label class="billing-search">Search<input type="search" name="search" value="<?= $esc($search) ?>" placeholder="<?= $isDues ? 'Name, mobile or address' : 'Invoice, customer, mobile or item' ?>"></label>
+            <label>Customer<select name="customer_id"><option value="0">All customers</option>
+                <?php foreach ($billingCustomers as $customer): ?>
+                    <option value="<?= (int) $customer['id'] ?>" <?= (int) $customer['id'] === $customerId ? 'selected' : '' ?>><?= $esc($customer['name'] . ($customer['mobile'] ? ' · ' . $customer['mobile'] : '')) ?></option>
+                <?php endforeach; ?>
+            </select></label>
+            <label>Status<select name="status">
+                <option value="all" <?= $status === 'all' ? 'selected' : '' ?>>All</option>
+                <option value="pending" <?= $status === 'pending' ? 'selected' : '' ?>>Pending</option>
+                <option value="paid" <?= $status === 'paid' ? 'selected' : '' ?>><?= $isDues ? 'No dues' : 'Paid' ?></option>
+            </select></label>
+            <label>From<input type="date" name="from_date" value="<?= $esc($from) ?>"></label>
+            <label>To<input type="date" name="to_date" value="<?= $esc($to) ?>"></label>
+            <div class="billing-actions"><button type="submit" class="billing-button primary">Apply</button><a class="billing-clear" href="invoice-list.php?view=<?= $view ?>">Clear</a></div>
+        </form>
+
+        <?php if (!$billingRows): ?>
+            <p class="billing-empty"><?= $isDues ? 'No customers match these filters.' : 'No invoices match these filters.' ?></p>
+        <?php else: ?>
+            <div class="billing-table-wrap">
+                <table class="billing-table">
+                    <thead><tr>
+                        <th scope="col"><?= $isDues ? 'Customer' : 'Invoice' ?></th>
+                        <th scope="col"><?= $isDues ? 'Invoices' : 'Customer' ?></th>
+                        <th scope="col" class="number">Billed</th><th scope="col" class="number">Paid</th><th scope="col" class="number">Balance</th><th scope="col">Actions</th>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ($billingRows as $bill): ?>
+                        <?php
+                        $billCustomerId = (int) $bill['customer_id'];
+                        $billName = $bill['customer_name'] ?: 'Customer #' . $billCustomerId;
+                        $billId = $isDues ? 0 : (int) $bill['id'];
+                        $balance = (float) $bill['balance'];
+                        $mobile = trim((string) $bill['mobile']);
+                        ?>
+                        <tr>
+                            <?php if ($isDues): ?>
+                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small><?= $esc($mobile) ?></small><small><?= $esc($bill['address']) ?></small></td>
+                                <td data-label="Invoices"><?php if ($canViewInvoices): ?><a href="<?= $esc($billingUrl(['view' => 'invoices', 'customer_id' => $billCustomerId, 'search' => '', 'status' => 'all'])) ?>"><?= (int) $bill['invoice_count'] ?></a><?php else: ?><?= (int) $bill['invoice_count'] ?><?php endif; ?></td>
+                            <?php else: ?>
+                                <td data-label="Invoice"><a href="view-invoice.php?id=<?= $billId ?>"><strong>INV-<?= $billId ?></strong></a><small><?= $esc($bill['invoice_date']) ?> · <?= (int) $bill['total_qty'] ?> qty</small>
+                                    <?php if ($bill['items']): ?><small class="billing-item-name"><?= $esc($bill['items']) ?></small><?php endif; ?>
+                                    <?php if ($bill['notes']): ?><small class="billing-item-name"><?= $esc($bill['notes']) ?></small><?php endif; ?>
+                                </td>
+                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small><?= $esc($mobile) ?></small></td>
+                            <?php endif; ?>
+                            <td data-label="Billed" class="number"><?= $money($bill['billed']) ?></td>
+                            <td data-label="Paid" class="number"><?= $money($bill['paid']) ?></td>
+                            <td data-label="Balance" class="number"><span class="billing-balance <?= $balance > 0 ? 'has-due' : '' ?>"><?= $money($balance) ?></span></td>
+                            <td data-label="Actions">
+                                <div class="billing-row-actions" data-customer-id="<?= $billCustomerId ?>" data-customer-name="<?= $esc($billName) ?>" data-invoice-id="<?= $billId ?>" data-balance="<?= number_format($balance, 2, '.', '') ?>">
+                                    <?php if ($canManageDues && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button primary small" data-billing-action="collect">Collect</button><?php endif; ?>
+                                    <?php if (!$isDues): ?><a class="billing-button small" href="view-invoice.php?id=<?= $billId ?>">View</a><?php endif; ?>
+                                    <?php if ($canManageDues && $balance > 0 && $mobile !== '' && $billCustomerId > 0): ?><button type="button" class="billing-button small" data-billing-action="remind">Remind</button><?php endif; ?>
+                                    <?php if ($canViewInvoices || $canViewPayments || ($canManageDues && $mobile !== '')): ?>
+                                        <details class="billing-more">
+                                            <summary class="billing-button small">More</summary>
+                                            <div class="billing-more-actions">
+                                                <?php if ($billCustomerId > 0 && $canViewInvoices): ?><a href="view-customer-invoices.php?id=<?= $billCustomerId ?>">Invoice history</a><?php endif; ?>
+                                                <?php if ($billCustomerId > 0 && $canViewPayments): ?><a href="view-customer-payments.php?id=<?= $billCustomerId ?>">Payment history</a><?php endif; ?>
+                                                <?php if ($billCustomerId > 0 && $canManageDues && $mobile !== ''): ?><button type="button" data-billing-action="message">Send WhatsApp message</button><?php endif; ?>
+                                                <?php if ($billId > 0 && $canEditInvoices): ?><a href="edit-invoice.php?id=<?= $billId ?>">Edit invoice</a><?php endif; ?>
+                                                <?php if ($billId > 0 && $canDeleteInvoices): ?><a class="danger" href="delete-invoice.php?id=<?= $billId ?>" data-billing-action="delete">Delete invoice</a><?php endif; ?>
+                                            </div>
+                                        </details>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <nav class="billing-pagination" aria-label="Page navigation">
+                <span><?= $offset + 1 ?>–<?= $offset + count($billingRows) ?> of <?= (int) $billingTotals['row_count'] ?></span>
+                <div class="billing-actions">
+                    <?php if ($page > 1): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page - 1])) ?>">Previous</a><?php endif; ?>
+                    <?php if ($page < $totalPages): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page + 1])) ?>">Next</a><?php endif; ?>
+                </div>
+            </nav>
+        <?php endif; ?>
+    </section>
+
+    <?php if ($canManageDues): ?>
+    <dialog id="billingDialog" class="billing-dialog" aria-labelledby="billingDialogTitle">
+        <form id="billingActionForm">
+            <header class="billing-dialog-header">
+                <div><h2 id="billingDialogTitle"></h2><p id="billingDialogCustomer"></p></div>
+                <button type="button" class="billing-button small" data-billing-action="close">Close</button>
+            </header>
+            <fieldset id="billingCollectFields">
+                <div class="billing-payment-summary"><span id="billingAllocation"></span><strong id="billingPendingAmount"></strong></div>
+                <div class="billing-dialog-grid">
+                    <label>Paid now<input name="amount" id="billingAmount" type="number" inputmode="decimal" min="0.01" step="0.01" required></label>
+                    <label>Payment date<input name="pay_date" type="date" value="<?= $esc($today) ?>" required></label>
+                </div>
+                <button type="button" class="billing-button small" data-billing-action="full">Pay in full</button>
+                <label>Note<input name="note" type="text" placeholder="Optional"></label>
+                <details class="billing-payment-details">
+                    <summary>Payment method and reference</summary>
+                    <div class="billing-dialog-grid">
+                        <label>Method<select name="pay_method"><option value="">Select method</option><option>Cash</option><option>UPI</option><option>Bank</option><option>Other</option></select></label>
+                        <label>Reference<input name="transaction_details" type="text"></label>
+                    </div>
+                </details>
+            </fieldset>
+            <fieldset id="billingMessageFields" hidden disabled>
+                <label>Message<textarea name="message" id="billingMessage" rows="4" required></textarea></label>
+            </fieldset>
+            <p id="billingDialogFeedback" class="billing-feedback error" role="status" hidden></p>
+            <button id="billingActionSubmit" class="billing-button primary" type="submit"></button>
+        </form>
+    </dialog>
+    <?php endif; ?>
+</main>
 </body>
-<script src="../includes/responsive-tables.js"></script>
 </html>
 
 

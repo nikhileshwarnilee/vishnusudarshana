@@ -17,16 +17,26 @@ require_once __DIR__ . '/../../helpers/send_whatsapp.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'send_due_reminder') {
     $customerId = isset($_POST['customer_id']) ? (int)$_POST['customer_id'] : 0;
-    $customerName = trim($_POST['customer_name'] ?? '');
-    $mobile = trim($_POST['mobile'] ?? '');
-    $dueAmount = isset($_POST['due_amount']) ? (float)$_POST['due_amount'] : 0;
-    
-    if ($customerId <= 0 || !$customerName || !$mobile || $dueAmount <= 0) {
+    if ($customerId <= 0) {
         echo json_encode(['success' => false, 'message' => 'Invalid parameters']);
         exit;
     }
     
     try {
+        $stmt = $pdo->prepare('SELECT c.name, c.mobile,
+            (SELECT COALESCE(SUM(GREATEST(i.total_amount - COALESCE(i.paid_amount, 0), 0)), 0)
+             FROM invoices i WHERE i.customer_id = c.id) AS due_amount
+            FROM customers c WHERE c.id = ?');
+        $stmt->execute([$customerId]);
+        $customer = $stmt->fetch(PDO::FETCH_ASSOC);
+        $customerName = trim((string) ($customer['name'] ?? ''));
+        $mobile = trim((string) ($customer['mobile'] ?? ''));
+        $dueAmount = (float) ($customer['due_amount'] ?? 0);
+        if ($customerName === '' || $mobile === '' || $dueAmount <= 0) {
+            echo json_encode(['success' => false, 'message' => 'The customer needs a mobile number and an outstanding balance.']);
+            exit;
+        }
+
         // Format due amount
         $formattedAmount = number_format($dueAmount, 2, '.', '');
         
@@ -54,16 +64,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'custom_msg') {
     // Send custom message using admin notes template
     $customerId = isset($_POST['customer_id']) ? (int)$_POST['customer_id'] : 0;
-    $customerName = trim($_POST['customer_name'] ?? '');
-    $mobile = trim($_POST['mobile'] ?? '');
     $message = trim($_POST['message'] ?? '');
     
-    if ($customerId <= 0 || !$customerName || !$mobile || !$message) {
+    if ($customerId <= 0 || !$message) {
         echo json_encode(['success' => false, 'message' => 'Invalid parameters']);
         exit;
     }
     
     try {
+        $stmt = $pdo->prepare('SELECT name, mobile FROM customers WHERE id = ?');
+        $stmt->execute([$customerId]);
+        $customer = $stmt->fetch(PDO::FETCH_ASSOC);
+        $customerName = trim((string) ($customer['name'] ?? ''));
+        $mobile = trim((string) ($customer['mobile'] ?? ''));
+        if ($customerName === '' || $mobile === '') {
+            echo json_encode(['success' => false, 'message' => 'The customer needs a mobile number.']);
+            exit;
+        }
+
         $result = sendWhatsAppMessage(
             $mobile,
             'APPOINTMENT_MESSAGE',
@@ -89,10 +107,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     try {
         // Get all customers with unpaid dues
         $sql = "SELECT c.id, c.name, c.mobile,
-                COALESCE(SUM(i.total_amount),0) - COALESCE(SUM(i.paid_amount),0) as unpaid_dues
+                COALESCE(SUM(GREATEST(i.total_amount - COALESCE(i.paid_amount, 0), 0)), 0) AS unpaid_dues
             FROM customers c
             LEFT JOIN invoices i ON i.customer_id = c.id
-            GROUP BY c.id
+            GROUP BY c.id, c.name, c.mobile
             HAVING unpaid_dues > 0
             ORDER BY c.name ASC";
         

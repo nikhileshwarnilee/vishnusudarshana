@@ -1,6 +1,7 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
+$isMultiItemEditor = ($_GET['mode'] ?? '') === 'items';
+admin_enforce_mapped_permission($isMultiItemEditor ? 'auto' : 'view');
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
@@ -9,6 +10,12 @@ if (!isset($_SESSION['user_id'])) {
 	exit;
 }
 require_once __DIR__ . '/../../config/db.php';
+
+if (!$isMultiItemEditor) {
+    $billingAdminEntry = true;
+    require __DIR__ . '/quick-collection.php';
+    return;
+}
 // Fetch products for dropdown
 $productStmt = $pdo->prepare("SELECT title FROM letterpad_titles WHERE source = 'product' ORDER BY title ASC");
 $productStmt->execute();
@@ -234,7 +241,7 @@ document.addEventListener('DOMContentLoaded', function() {
 	<div class="form-box" style="width:100%; max-width:1000px; margin-bottom:32px; box-shadow:0 2px 12px rgba(128,0,0,0.06);">
 		<div style="text-align:center; margin-bottom:18px; display:flex; flex-direction:column; align-items:center; gap:10px;">
 			   <h1 style="margin:0; font-size:1.7em; color:#800000; font-weight:700; letter-spacing:0.5px;">Create Invoice</h1>
-			   <a class="quick-collection-link" href="quick-collection.php">Open Quick Collection</a>
+			   <a class="quick-collection-link" href="create-invoice.php">Standard entry</a>
 		</div>
 		<form id="invoiceForm" method="post" autocomplete="off">
 			<div class="form-sections-row" style="display:flex; gap:32px; flex-wrap:wrap;">

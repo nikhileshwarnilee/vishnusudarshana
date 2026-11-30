@@ -23,10 +23,14 @@ $stmt->execute([$customer_id]);
 $total_paid = $stmt->fetchColumn();
 // Dues
 $total_dues = $total_invoiced - $total_paid;
+$stmt = $pdo->prepare('SELECT COALESCE(SUM(GREATEST(total_amount - COALESCE(paid_amount, 0), 0)), 0) FROM invoices WHERE customer_id = ?');
+$stmt->execute([$customer_id]);
+$collectibleDue = $stmt->fetchColumn();
 echo json_encode([
     'name' => $customer_name,
     'total_invoiced' => (float)$total_invoiced,
     'total_paid' => (float)$total_paid,
-    'total_dues' => (float)$total_dues
+    'total_dues' => (float)$total_dues,
+    'collectible_due' => (float)$collectibleDue
 ]);
 

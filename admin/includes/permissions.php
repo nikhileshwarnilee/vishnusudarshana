@@ -148,7 +148,7 @@ if (!function_exists('vs_admin_permission_map')) {
             'payments/fetch_customers.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'view'],
             'payments/products.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'view'],
 
-            'payments/invoice-list.php' => ['pairs' => [['Billing', 'Invoices List']]],
+            'payments/invoice-list.php' => ['pairs' => [['Billing', 'Invoices List'], ['Billing', 'Customer Dues']]],
             'payments/edit-invoice.php' => ['pairs' => [['Billing', 'Invoices List']], 'action' => 'edit'],
             'payments/delete-invoice.php' => ['pairs' => [['Billing', 'Invoices List']], 'action' => 'delete'],
             'payments/view-invoice.php' => ['pairs' => [['Billing', 'Invoices List']], 'action' => 'view'],

@@ -1450,13 +1450,13 @@ if (!function_exists('vs_dashboard_build')) {
                     $dueReminderCount,
                     'Due Reminder Queue',
                     $dueReminderCount . ' customer record(s) still have unpaid dues if you need to handle reminders after operational queues.',
-                    vs_dashboard_route($baseUrl, 'payments/dues.php'),
+                    vs_dashboard_route($baseUrl, 'payments/invoice-list.php?view=dues'),
                     'Open Dues',
                     'sage',
                     48
                 );
             }
-            $addQuickLink($quickLinks, 'Customer Dues', vs_dashboard_route($baseUrl, 'payments/dues.php'), 'saffron', $dueReminderCount > 0 ? 40 : 18);
+            $addQuickLink($quickLinks, 'Customer Dues', vs_dashboard_route($baseUrl, 'payments/invoice-list.php?view=dues'), 'saffron', $dueReminderCount > 0 ? 40 : 18);
         }
 
         usort($attentionCards, static function (array $a, array $b): int {

@@ -110,7 +110,7 @@ $menu = [
             'Quick Collection' => $baseUrl . '/admin/payments/quick-collection.php',
             'Create Invoice'  => $baseUrl . '/admin/payments/create-invoice.php',
             'Invoices List'   => $baseUrl . '/admin/payments/invoice-list.php',
-            'Customer Dues'   => $baseUrl . '/admin/payments/dues.php',
+            'Customer Dues'   => $baseUrl . '/admin/payments/invoice-list.php?view=dues',
             'All Payments'    => $baseUrl . '/admin/payments/payments.php',
             'Capture Payments' => $baseUrl . '/admin/payments/capture-payments.php',
         ]
@@ -459,6 +459,21 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
         }
     }
     unset($menuItem);
+}
+
+// Keep the permission entries separate while showing one billing workspace link.
+$navigationMenu = $menu;
+$billingSubmenu = $menu['Billing']['submenu'] ?? [];
+$billingWorkspaceUrl = $billingSubmenu['Invoices List'] ?? $billingSubmenu['Customer Dues'] ?? null;
+if ($billingWorkspaceUrl !== null) {
+    $navigationMenu['Billing']['submenu'] = [];
+    foreach ($billingSubmenu as $subLabel => $subUrl) {
+        if (in_array($subLabel, ['Invoices List', 'Customer Dues'], true)) {
+            $navigationMenu['Billing']['submenu']['Invoices & Dues'] = $billingWorkspaceUrl;
+        } else {
+            $navigationMenu['Billing']['submenu'][$subLabel] = $subUrl;
+        }
+    }
 }
 
 // Active state helper (prevent redeclaration)
@@ -1135,7 +1150,7 @@ body {
 
         <!-- Menu -->
         <ul class="admin-top-menu-list" id="adminTopMenuList">
-            <?php foreach ($menu as $label => $item): ?>
+            <?php foreach ($navigationMenu as $label => $item): ?>
                 <?php
                 $hasSubmenu = isset($item['submenu']);
                 $isActive = false;
