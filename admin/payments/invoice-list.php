@@ -197,6 +197,7 @@ if (!$inlineInvoices) {
                     <?php foreach ($billingRows as $bill): ?>
                         <?php
                         $billCustomerId = (int) $bill['customer_id'];
+                        $canEditRowMobile = $billCustomerId > 0 && $canEditCustomerMobile;
                         $billName = $bill['customer_name'] ?: 'Customer #' . $billCustomerId;
                         $billId = $isDues ? 0 : (int) $bill['id'];
                         $balance = (float) $bill['balance'];
@@ -232,13 +233,11 @@ if (!$inlineInvoices) {
                                         <?php if ($balance > 0): ?><button type="button" class="billing-button small" data-billing-action="remind" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>><?= $isDues ? 'Send dues reminder' : 'Send invoice reminder' ?></button><?php endif; ?>
                                         <button type="button" class="billing-button small" data-billing-action="message" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>>Custom WhatsApp message</button>
                                     <?php endif; ?>
-                                    <?php if ($canEditCustomerMobile && $billCustomerId > 0): ?>
-                                        <button type="button" class="billing-button small" data-edit-customer-mobile data-customer-name="<?= $esc($billName) ?>">Edit mobile</button>
-                                    <?php endif; ?>
-                                    <?php if (($billCustomerId > 0 && $canViewPayments) || (!$isDues && $canViewInvoices)): ?>
+                                    <?php if ($canEditRowMobile || ($billCustomerId > 0 && $canViewPayments) || (!$isDues && $canViewInvoices)): ?>
                                         <details class="billing-more">
                                             <summary class="billing-button small">More</summary>
                                             <div class="billing-more-actions">
+                                                <?php if ($canEditRowMobile): ?><button type="button" data-edit-customer-mobile data-customer-name="<?= $esc($billName) ?>">Edit mobile</button><?php endif; ?>
                                                 <?php if (!$isDues && $canViewInvoices && $billCustomerId > 0): ?><a href="view-customer-invoices.php?id=<?= $billCustomerId ?>">Invoice history</a><?php endif; ?>
                                                 <?php if ($billCustomerId > 0 && $canViewPayments): ?><a href="view-customer-payments.php?id=<?= $billCustomerId ?>">Payment history</a><?php endif; ?>
                                                 <?php if ($billId > 0 && $canEditInvoices): ?><a href="edit-invoice.php?id=<?= $billId ?>">Edit invoice</a><?php endif; ?>
