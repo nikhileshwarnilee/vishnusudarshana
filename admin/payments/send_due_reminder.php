@@ -11,12 +11,27 @@ if (!isset($_SESSION['user_id'])) {
     echo json_encode(['success' => false, 'message' => 'Not logged in']);
     exit;
 }
+
+$action = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['action'] ?? '') : '';
+$invoiceId = null;
+if ($action === 'send_due_reminder' && array_key_exists('invoice_id', $_POST)) {
+    $invoiceId = filter_var($_POST['invoice_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($invoiceId === false) {
+        echo json_encode(['success' => false, 'message' => 'Select a valid invoice.']);
+        exit;
+    }
+    if (!vs_admin_can_access_route((int) $_SESSION['user_id'], 'payments/view-invoice.php', 'view')) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'You do not have permission to view invoices.']);
+        exit;
+    }
+}
 session_write_close();
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/send_whatsapp.php';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'send_due_reminder') {
+if ($action === 'send_due_reminder') {
     $customerId = isset($_POST['customer_id']) ? (int)$_POST['customer_id'] : 0;
     if ($customerId <= 0) {
         echo json_encode(['success' => false, 'message' => 'Invalid parameters']);
@@ -24,17 +39,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
     
     try {
-        $stmt = $pdo->prepare('SELECT c.name, c.mobile,
+        $invoiceFilter = $invoiceId === null ? '' : ' AND i.id = ?';
+        $stmt = $pdo->prepare("SELECT c.name, c.mobile,
             (SELECT COALESCE(SUM(GREATEST(i.total_amount - COALESCE(i.paid_amount, 0), 0)), 0)
-             FROM invoices i WHERE i.customer_id = c.id) AS due_amount
-            FROM customers c WHERE c.id = ?');
-        $stmt->execute([$customerId]);
+             FROM invoices i WHERE i.customer_id = c.id$invoiceFilter) AS due_amount
+            FROM customers c WHERE c.id = ?");
+        $stmt->execute($invoiceId === null ? [$customerId] : [$invoiceId, $customerId]);
         $customer = $stmt->fetch(PDO::FETCH_ASSOC);
         $customerName = trim((string) ($customer['name'] ?? ''));
         $mobile = trim((string) ($customer['mobile'] ?? ''));
         $dueAmount = (float) ($customer['due_amount'] ?? 0);
-        if ($customerName === '' || $mobile === '' || $dueAmount <= 0) {
-            echo json_encode(['success' => false, 'message' => 'The customer needs a mobile number and an outstanding balance.']);
+        if ($customerName === '' || $mobile === '') {
+            echo json_encode(['success' => false, 'message' => 'The customer needs a name and mobile number.']);
+            exit;
+        }
+        if ($dueAmount <= 0) {
+            $message = $invoiceId === null
+                ? 'The customer has no outstanding balance.'
+                : 'The invoice is unavailable for this customer or has no outstanding balance.';
+            echo json_encode(['success' => false, 'message' => $message]);
             exit;
         }
 
@@ -62,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         error_log('Payment due reminder exception: ' . $e->getMessage());
         echo json_encode(['success' => false, 'message' => 'Exception: ' . $e->getMessage()]);
     }
-} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'custom_msg') {
+} elseif ($action === 'custom_msg') {
     // Send custom message using admin notes template
     $customerId = isset($_POST['customer_id']) ? (int)$_POST['customer_id'] : 0;
     $message = trim($_POST['message'] ?? '');
@@ -103,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         error_log('Custom message exception: ' . $e->getMessage());
         echo json_encode(['success' => false, 'message' => 'Exception: ' . $e->getMessage()]);
     }
-} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['due_reminder_recipients', 'send_to_all'], true)) {
+} elseif (in_array($action, ['due_reminder_recipients', 'send_to_all'], true)) {
     try {
         // Get all customers with unpaid dues
         $sql = "SELECT c.id, c.name, c.mobile,
@@ -118,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $stmt->execute();
         $customers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        if ($_POST['action'] === 'due_reminder_recipients') {
+        if ($action === 'due_reminder_recipients') {
             $customerIds = [];
             foreach ($customers as $customer) {
                 if (trim((string) $customer['name']) !== '' && formatWhatsAppPhone((string) $customer['mobile'])) {

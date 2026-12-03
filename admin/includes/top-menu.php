@@ -58,6 +58,7 @@ $menu = [
             'Vastu Visits' => $baseUrl . '/admin/reception/vastu-visits.php',
             'Closed Vastu Visits' => $baseUrl . '/admin/reception/closed-vastu-visits.php',
             'Customer Database' => $baseUrl . '/admin/crm/customerdatabase.php',
+            'Clients' => $baseUrl . '/admin/cif/clients.php',
         ]
     ],
 
@@ -120,7 +121,6 @@ $menu = [
         'submenu' => [
             'CIF Home'   => $baseUrl . '/admin/cif/index.php',
             'Category'   => $baseUrl . '/admin/cif/category.php',
-            'Clients'    => $baseUrl . '/admin/cif/clients.php',
         ]
     ],
 
@@ -408,6 +408,9 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
         if ((string)$p['menu'] === 'CRM' && (string)$p['submenu'] === 'Customer Database') {
             $allowed['Reception']['Customer Database'] = true;
         }
+        if ($p['menu'] === 'CIF' && $p['submenu'] === 'Clients') {
+            $allowed['Reception']['Clients'] = true;
+        }
     }
     // Filter $menu
     foreach ($menu as $menuLabel => &$menuItem) {
@@ -459,8 +462,20 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
     unset($menuItem);
 }
 
-// Keep the permission entries separate while showing one billing workspace link.
+// Keep permission entries separate from the displayed navigation.
 $navigationMenu = $menu;
+unset(
+    $navigationMenu['Reception']['submenu']['Closed Visitors Log'],
+    $navigationMenu['Reception']['submenu']['Closed Vastu Visits']
+);
+if (empty($navigationMenu['Reception']['submenu'])) {
+    unset($navigationMenu['Reception']);
+}
+$cifSubmenu = $menu['CIF']['submenu'] ?? [];
+if ($cifSubmenu) {
+    $navigationMenu['CIF']['url'] = $baseUrl . '/admin/cif/index.php';
+    unset($navigationMenu['CIF']['submenu']);
+}
 $billingSubmenu = $menu['Billing']['submenu'] ?? [];
 $billingWorkspaceUrl = $billingSubmenu['Invoices List'] ?? $billingSubmenu['Customer Dues'] ?? null;
 if ($billingWorkspaceUrl !== null) {

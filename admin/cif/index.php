@@ -1,5 +1,14 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
+vs_admin_start_session_if_needed();
+$userId = (int) ($_SESSION['user_id'] ?? 0);
+$canManageCategories = $userId > 0 && vs_admin_can_access_route($userId, 'cif/category.php', 'view');
+$categoryOnly = $canManageCategories
+    && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+    && !isset($_GET['ajax_search_client'])
+    && !vs_admin_can_access_route($userId, 'cif/index.php', 'view');
+
+if (!$categoryOnly) {
 admin_enforce_mapped_permission('auto');
 // AJAX: live search for client name
 if (isset($_GET['ajax_search_client']) && isset($_GET['name'])) {
@@ -151,6 +160,7 @@ if ($selected_client_id > 0) {
     $stmt->execute([$selected_client_id]);
     $selected_client = $stmt->fetch();
 }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -180,6 +190,21 @@ h1 {
     color: #800000;
     margin-bottom: 18px;
 }
+.cif-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 18px;
+}
+.cif-actions a {
+    padding: 10px 20px;
+    border-radius: 6px;
+    color: #fff;
+    background: #800000;
+    font-weight: 600;
+    text-decoration: none;
+}
+.cif-actions .cif-add-client { background: #237536; }
 .summary-cards {
     display: flex;
     gap: 18px;
@@ -216,11 +241,16 @@ h1 {
 
 <div class="admin-container">
     <h1>CIF Panel</h1>
-    <!-- Stats removed as per request -->
     <div style="background:#fff;padding:24px;border-radius:12px;box-shadow:0 2px 8px #e0bebe22;">
-        <div style="margin-bottom:18px;">
-            <a href="index.php?add_client=1" style="padding:10px 22px;background:#28a745;color:#fff;border:none;border-radius:6px;font-weight:600;text-decoration:none;">Add Client</a>
+        <div class="cif-actions">
+            <?php if (!$categoryOnly): ?>
+                <a class="cif-add-client" href="index.php?add_client=1">Add Client</a>
+            <?php endif; ?>
+            <?php if ($canManageCategories): ?>
+                <a href="category.php">Category Management</a>
+            <?php endif; ?>
         </div>
+        <?php if (!$categoryOnly): ?>
         <?php if ($show_add_client): ?>
             <form method="post" id="addClientForm" autocomplete="off" style="position:relative;display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:24px;background:#f9eaea;padding:18px;border-radius:10px;">
                 <div style="position:relative;">
@@ -640,6 +670,7 @@ $(function() {
                 };
                 </script>
             <?php endif; ?>
+        <?php endif; ?>
         <?php endif; ?>
     </div>
 </div>

@@ -5,10 +5,12 @@
  * from a trusted bookmarked WebView after a pooja visit.
  */
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../helpers/billing_customer_mobile.php';
 
 $billingAdminEntry = !empty($billingAdminEntry);
 $billingEntryUserId = $billingAdminEntry ? (int) $_SESSION['user_id'] : 0;
 $canSaveInvoice = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/save_invoice.php');
+$canEditCustomerMobile = $billingAdminEntry && vs_admin_can_access_route($billingEntryUserId, 'payments/update_customer_mobile.php');
 $canCollectBill = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/collect-payment.php');
 $canReadInvoiceHistory = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_invoices.php');
 $canReadPaymentHistory = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_payments.php');
@@ -175,7 +177,7 @@ if ($action !== '') {
                 vs_quick_collection_json(['success' => false, 'error' => 'You do not have permission for this billing action.'], 403);
             }
             $newCustomerName = trim((string)($_POST['new_customer_name'] ?? ''));
-            $newCustomerMobile = trim((string)($_POST['new_customer_mobile'] ?? ''));
+            $newCustomerMobile = billingNormalizeCustomerMobile($_POST['new_customer_mobile'] ?? null);
             $serviceName = trim((string)($_POST['service_name'] ?? ''));
             $invoiceDate = trim((string)($_POST['invoice_date'] ?? ''));
             $totalAmount = (float)($_POST['total_amount'] ?? 0);
@@ -245,12 +247,11 @@ if ($action !== '') {
                     if ($newCustomerName === '') {
                         throw new DomainException('Select an existing customer or enter a new customer name.');
                     }
-                    if ($newCustomerMobile !== '') {
-                        $duplicateStmt = $pdo->prepare('SELECT id FROM customers WHERE mobile = ? LIMIT 1');
-                        $duplicateStmt->execute([$newCustomerMobile]);
-                        if ($duplicateStmt->fetchColumn()) {
-                            throw new DomainException('This mobile number already belongs to a customer. Search for the number and select that customer.');
-                        }
+                    if ($newCustomerMobile === null) {
+                        throw new DomainException('Enter a valid mobile number for the new customer. Use +91 for India or enter another country code.');
+                    }
+                    if (billingCustomerMobileExists($pdo, $newCustomerMobile)) {
+                        throw new DomainException('This mobile number already belongs to a customer. Search for the number and select that customer.');
                     }
                     $customerStmt = $pdo->prepare('INSERT INTO customers (name, mobile, address, created_at) VALUES (?, ?, ?, ?)');
                     $customerStmt->execute([$newCustomerName, $newCustomerMobile, '', date('Y-m-d H:i:s')]);
@@ -354,6 +355,7 @@ $today = date('Y-m-d');
         .lookup-option small { margin-top:3px; color:var(--muted); line-height:1.35; }
         .selected { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:5px 10px 5px 11px; border-radius:9px; background:var(--soft); border:1px solid var(--line); }
         .selected > div { min-width:0; overflow-wrap:anywhere; }
+        .selected-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; }
         .selected strong, .selected span { display:block; }
         .selected span { margin-top:3px; color:var(--muted); font-size:.82rem; }
         .bill-picker { margin:0 0 12px; }
@@ -372,6 +374,7 @@ $today = date('Y-m-d');
         .new-customer { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
         .amounts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
         .new-customer .field, .amounts .field { margin:0; }
+        .mobile-hint { display:block; margin-top:4px; color:var(--muted); }
         .amount-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:6px 0 10px; }
         .shortcut { border:1px solid #c4dccb; background:var(--soft); padding-inline:10px; }
         .balance { margin:0; text-align:right; color:var(--muted); font-size:.8rem; font-weight:700; }
@@ -461,14 +464,23 @@ $today = date('Y-m-d');
                 <input id="customerSearch" type="search" placeholder="Name or mobile number" enterkeyhint="search">
                 <div id="customerResults" class="lookup-results" aria-live="polite"></div>
             </div>
-            <div id="selectedCustomer" class="selected" hidden>
-                <div><strong id="selectedCustomerName"></strong><span id="selectedCustomerInfo"></span></div>
-                <button class="link-button" type="button" id="changeCustomer">Change</button>
+            <div id="selectedCustomer" class="selected" data-mobile-customer-id="" hidden>
+                <div><strong id="selectedCustomerName"></strong><span id="selectedCustomerInfo" data-mobile-display></span></div>
+                <div class="selected-actions">
+                    <?php if ($canEditCustomerMobile): ?>
+                        <button class="link-button" type="button" id="editCustomerMobile" data-edit-customer-mobile>Edit mobile</button>
+                    <?php endif; ?>
+                    <button class="link-button" type="button" id="changeCustomer">Change</button>
+                </div>
             </div>
             <input type="hidden" id="customerId" name="customer_id">
             <fieldset class="new-customer" id="newCustomerFields" hidden disabled>
                 <div class="field"><label for="newCustomerName">Customer name</label><input id="newCustomerName" name="new_customer_name" type="text" enterkeyhint="next" required></div>
-                <div class="field"><label for="newCustomerMobile">Mobile number</label><input id="newCustomerMobile" name="new_customer_mobile" type="tel" enterkeyhint="next" placeholder="Optional"></div>
+                <div class="field">
+                    <label for="newCustomerMobile">Mobile number</label>
+                    <input id="newCustomerMobile" name="new_customer_mobile" type="tel" autocomplete="tel" enterkeyhint="next" value="+91" aria-describedby="newMobileHint" required>
+                    <small id="newMobileHint" class="mobile-hint">Edit +91 for a different country code.</small>
+                </div>
             </fieldset>
         </section>
 
@@ -508,6 +520,8 @@ $today = date('Y-m-d');
         </div>
     </form>
 
+    <?php if ($canEditCustomerMobile) require __DIR__ . '/customer-mobile-dialog.php'; ?>
+
     <details id="history" class="card history" data-enabled="<?= $canReadInvoiceHistory || $canReadPaymentHistory ? '1' : '0' ?>" hidden>
         <summary>Customer history</summary>
         <p id="historyStatus" role="status" class="empty" hidden></p>
@@ -539,6 +553,7 @@ $today = date('Y-m-d');
     var customerId = document.getElementById('customerId');
     var customerToggle = document.getElementById('showNewCustomer');
     var selectedCard = document.getElementById('selectedCustomer');
+    var editCustomerMobile = document.getElementById('editCustomerMobile');
     var newCustomerFields = document.getElementById('newCustomerFields');
     var newCustomerName = document.getElementById('newCustomerName');
     var newCustomerMobile = document.getElementById('newCustomerMobile');
@@ -730,6 +745,8 @@ $today = date('Y-m-d');
         newCustomerMobile.value = '';
         document.getElementById('selectedCustomerName').textContent = customer.name;
         document.getElementById('selectedCustomerInfo').textContent = customer.mobile || '';
+        selectedCard.dataset.mobileCustomerId = customer.id;
+        if (editCustomerMobile) editCustomerMobile.dataset.customerName = customer.name;
         setCustomerMode('selected');
         loadPendingBills(customer);
         if (history.open) loadHistory(customer.id);
@@ -746,11 +763,21 @@ $today = date('Y-m-d');
     function startNewCustomer(query) {
         selectedCustomer = null;
         customerId.value = '';
-        var isMobile = /^\+?[\d\s()-]+$/.test(query);
+        var isMobile = /^\+?[\d\s().-]+$/.test(query);
         newCustomerName.value = isMobile ? '' : query;
-        newCustomerMobile.value = isMobile ? query : '';
+        newCustomerMobile.value = '+91';
+        if (isMobile) {
+            var digits = query.replace(/\D/g, '');
+            if (query.startsWith('+') || query.startsWith('00')) {
+                newCustomerMobile.value = query;
+            } else if (/^91\d{10}$/.test(digits)) {
+                newCustomerMobile.value = '+' + digits;
+            } else {
+                newCustomerMobile.value += ' ' + digits.replace(/^0(?=\d{10}$)/, '');
+            }
+        }
         setCustomerMode('new');
-        (newCustomerName.value ? serviceName : newCustomerName).focus();
+        (newCustomerName.value ? newCustomerMobile : newCustomerName).focus();
     }
 
     function lookupOption(label, onSelect) {

@@ -23,6 +23,9 @@ $permData = $perms->fetchAll(PDO::FETCH_ASSOC);
 $existingPerms = [];
 foreach ($permData as $p) {
     $existingPerms[$p['menu']][$p['submenu']][$p['action']] = true;
+    if ($p['menu'] === 'CIF' && $p['submenu'] === 'Clients') {
+        $existingPerms['Reception']['Clients'][$p['action']] = true;
+    }
 }
 
 // Save permissions

@@ -145,6 +145,7 @@ if (!function_exists('vs_admin_permission_map')) {
             'payments/create-invoice.php' => ['pairs' => [['Billing', 'Create Invoice']]],
             'payments/save_invoice.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'edit'],
             'payments/add_customer.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'edit'],
+            'payments/update_customer_mobile.php' => ['pairs' => [['Billing', 'Create Invoice'], ['Billing', 'Invoices List'], ['Billing', 'Customer Dues']], 'action' => 'edit'],
             'payments/fetch_customers.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'view'],
             'payments/products.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'view'],
 
@@ -169,9 +170,9 @@ if (!function_exists('vs_admin_permission_map')) {
             // CIF
             'cif/index.php' => ['pairs' => [['CIF', 'CIF Home']]],
             'cif/category.php' => ['pairs' => [['CIF', 'Category']]],
-            'cif/clients.php' => ['pairs' => [['CIF', 'Clients']]],
-            'cif/remedy.php' => ['pairs' => [['CIF', 'CIF Home'], ['CIF', 'Clients']]],
-            'cif/ajax_search_clients.php' => ['pairs' => [['CIF', 'Clients']], 'action' => 'view'],
+            'cif/clients.php' => ['pairs' => [['Reception', 'Clients'], ['CIF', 'Clients']]],
+            'cif/remedy.php' => ['pairs' => [['CIF', 'CIF Home'], ['Reception', 'Clients'], ['CIF', 'Clients']]],
+            'cif/ajax_search_clients.php' => ['pairs' => [['Reception', 'Clients'], ['CIF', 'Clients']], 'action' => 'view'],
 
             // Schedule
             'schedule/manage-schedule.php' => ['pairs' => [['Schedule', 'Manage Schedule']]],

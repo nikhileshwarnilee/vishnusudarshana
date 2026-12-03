@@ -11,6 +11,7 @@ $canEditInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUser
 $canDeleteInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'delete');
 $canViewPayments = vs_admin_user_has_permission($billingUserId, 'Billing', 'All Payments', 'view');
 $canCreateInvoice = vs_admin_user_has_permission($billingUserId, 'Billing', 'Create Invoice', 'view');
+$canEditCustomerMobile = vs_admin_can_access_route($billingUserId, 'payments/update_customer_mobile.php');
 
 $inlineInvoices = ($_GET['inline'] ?? '') === '1';
 if ($inlineInvoices && !$canViewInvoices) {
@@ -203,9 +204,9 @@ if (!$inlineInvoices) {
                         $showCustomerInvoices = $isDues && $canViewInvoices && (int) $bill['invoice_count'] > 0;
                         $invoicePanelId = 'billingInvoices-' . $billCustomerId;
                         ?>
-                        <tr>
+                        <tr data-mobile-customer-id="<?= $billCustomerId ?>">
                             <?php if ($isDues): ?>
-                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small><?= $esc($mobile) ?></small><small><?= $esc($bill['address']) ?></small></td>
+                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small data-mobile-display><?= $esc($mobile) ?></small><small><?= $esc($bill['address']) ?></small></td>
                                 <td data-label="Invoices">
                                     <?php if ($showCustomerInvoices): ?>
                                         <button type="button" class="billing-button small" aria-expanded="false" aria-controls="<?= $invoicePanelId ?>" data-invoice-toggle><?= (int) $bill['invoice_count'] ?> invoices</button>
@@ -218,7 +219,7 @@ if (!$inlineInvoices) {
                                     <?php if ($bill['items']): ?><small class="billing-item-name"><?= $esc($bill['items']) ?></small><?php endif; ?>
                                     <?php if ($bill['notes']): ?><small class="billing-item-name"><?= $esc($bill['notes']) ?></small><?php endif; ?>
                                 </td>
-                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small><?= $esc($mobile) ?></small></td>
+                                <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small data-mobile-display><?= $esc($mobile) ?></small></td>
                             <?php endif; ?>
                             <td data-label="Billed" class="number"><?= $money($bill['billed']) ?></td>
                             <td data-label="Paid" class="number"><?= $money($bill['paid']) ?></td>
@@ -227,9 +228,12 @@ if (!$inlineInvoices) {
                                 <div class="billing-row-actions" data-customer-id="<?= $billCustomerId ?>" data-customer-name="<?= $esc($billName) ?>" data-invoice-id="<?= $billId ?>" data-balance="<?= number_format($balance, 2, '.', '') ?>">
                                     <?php if ($canManageDues && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button primary small" data-billing-action="collect">Collect</button><?php endif; ?>
                                     <?php if (!$isDues): ?><a class="billing-button small" href="view-invoice.php?id=<?= $billId ?>">View</a><?php endif; ?>
-                                    <?php if ($canManageDues && $mobile !== '' && $billCustomerId > 0): ?>
-                                        <?php if ($balance > 0): ?><button type="button" class="billing-button small" data-billing-action="remind">WhatsApp reminder</button><?php endif; ?>
-                                        <button type="button" class="billing-button small" data-billing-action="message">Custom message</button>
+                                    <?php if ($canManageDues && $billCustomerId > 0): ?>
+                                        <?php if ($balance > 0): ?><button type="button" class="billing-button small" data-billing-action="remind" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>><?= $isDues ? 'Send dues reminder' : 'Send invoice reminder' ?></button><?php endif; ?>
+                                        <button type="button" class="billing-button small" data-billing-action="message" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>>Custom WhatsApp message</button>
+                                    <?php endif; ?>
+                                    <?php if ($canEditCustomerMobile && $billCustomerId > 0): ?>
+                                        <button type="button" class="billing-button small" data-edit-customer-mobile data-customer-name="<?= $esc($billName) ?>">Edit mobile</button>
                                     <?php endif; ?>
                                     <?php if (($billCustomerId > 0 && $canViewPayments) || (!$isDues && $canViewInvoices)): ?>
                                         <details class="billing-more">
@@ -267,6 +271,8 @@ if (!$inlineInvoices) {
         <?php return; ?>
     <?php endif; ?>
     </section>
+
+    <?php if ($canEditCustomerMobile) require __DIR__ . '/customer-mobile-dialog.php'; ?>
 
     <?php if ($canManageDues): ?>
     <dialog id="billingDialog" class="billing-dialog" aria-labelledby="billingDialogTitle">

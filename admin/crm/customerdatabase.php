@@ -1,6 +1,7 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
 admin_enforce_mapped_permission('auto');
+require_once __DIR__ . '/../../helpers/mobile_display.php';
 // admin/customers/crm/index.php
 
 if (!function_exists('vs_crm_table_exists')) {
@@ -168,6 +169,45 @@ if (!function_exists('vs_crm_customer_union_sql')) {
     }
 }
 
+function vs_crm_unique_customer_sql(PDO $pdo, bool $searching = false): string
+{
+    $sourceSql = vs_crm_customer_union_sql($pdo);
+    $defaultCountry = vs_mobile_default_country_code_digits();
+    $searchSql = $searching ? ' HAVING MAX(CASE WHEN
+        customer_contacts.name LIKE ? OR original_mobile LIKE ? OR contact_mobile LIKE ?
+        OR customer_contacts.address_city LIKE ? THEN 1 ELSE 0 END) = 1' : '';
+
+    return "
+        SELECT COALESCE(MAX(NULLIF(name, '')), '') AS name, contact_mobile AS mobile,
+               COALESCE(MAX(NULLIF(address_city, '')), '') AS address_city
+        FROM (
+            SELECT name, original_mobile, address_city,
+                   TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(name,
+                       '.', ' '), ',', ' '), CHAR(9), ' '), '  ', ' '), '  ', ' '), '  ', ' ')) AS contact_name,
+                   CASE
+                       WHEN original_mobile LIKE '+%' AND phone_digits REGEXP '^[1-9][0-9]{7,14}$'
+                           THEN CONCAT('+', phone_digits)
+                       WHEN phone_digits REGEXP '^00[1-9][0-9]{7,14}$'
+                           THEN CONCAT('+', SUBSTRING(phone_digits, 3))
+                       WHEN phone_digits REGEXP '^0?[1-9][0-9]{9}$'
+                           THEN CONCAT('+$defaultCountry', RIGHT(phone_digits, 10))
+                       WHEN phone_digits REGEXP '^[1-9][0-9]{7,14}$'
+                           THEN CONCAT('+', phone_digits)
+                       ELSE original_mobile
+                   END AS contact_mobile
+            FROM (
+                SELECT TRIM(name) AS name, TRIM(mobile) AS original_mobile, TRIM(address_city) AS address_city,
+                       REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(mobile,
+                           '+', ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), CHAR(9), '') AS phone_digits
+                FROM ($sourceSql) AS source_customers
+            ) AS prepared_customers
+        ) AS customer_contacts
+        WHERE name <> '' OR contact_mobile <> '' OR address_city <> ''
+        GROUP BY contact_name, contact_mobile,
+                 CASE WHEN contact_mobile REGEXP '^[+][1-9][0-9]{7,14}$' THEN '' ELSE address_city END
+        $searchSql";
+}
+
 // Handle AJAX custom message FIRST (before any output)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax']) && $_POST['ajax'] === 'custom_msg') {
     require_once __DIR__ . '/../../helpers/send_whatsapp.php';
@@ -216,23 +256,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax']) && $_POST['aj
     }
     
     try {
-        // Get all customers from unified query
         $sql = "
             SELECT name, mobile
-            FROM (" . vs_crm_customer_union_sql($pdo) . ") AS all_customers
-            WHERE COALESCE(TRIM(mobile), '') <> ''
+            FROM (" . vs_crm_unique_customer_sql($pdo) . ") AS unique_customers
+            WHERE mobile <> ''
+            ORDER BY name, mobile
         ";
         $stmt = $pdo->query($sql);
         $customers = $stmt->fetchAll();
         
         $sent = 0;
         $failed = 0;
+        $seenNumbers = [];
         
         foreach ($customers as $customer) {
-            if (empty($customer['mobile'])) {
+            $phone = formatWhatsAppPhone($customer['mobile']);
+            if (!$phone) {
                 $failed++;
                 continue;
             }
+            if (isset($seenNumbers[$phone])) {
+                continue;
+            }
+            $seenNumbers[$phone] = true;
             
             $result = sendWhatsAppMessage(
                 $customer['mobile'],
@@ -267,40 +313,23 @@ require_once __DIR__ . '/../../config/db.php';
 
 // Pagination and search
 $page = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
-$search = isset($_GET['search']) ? trim($_GET['search']) : '';
+$search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
 $perPage = 10;
-$params = [];
-$where = '';
-
-if ($search !== '') {
-    $where = "WHERE name LIKE :q OR mobile LIKE :q OR address_city LIKE :q";
-    $params['q'] = "%$search%";
-}
-
-$customerUnionSql = vs_crm_customer_union_sql($pdo);
+$params = $search === '' ? [] : array_fill(0, 4, "%$search%");
+$sql = vs_crm_unique_customer_sql($pdo, $search !== '');
 $customerSourceLabels = vs_crm_customer_source_labels($pdo);
 
-// Build unified query using UNION ALL
-$sql = $customerUnionSql;
-if ($search !== '') {
-    $sql = "
-        SELECT * FROM (
-            $customerUnionSql
-        ) AS all_customers
-        $where
-    ";
-}
-
-// Get total count
-$countSql = "SELECT COUNT(*) FROM (" . str_replace('SELECT * FROM', 'SELECT 1 FROM', $sql) . ") AS total";
+$countSql = "SELECT COUNT(*) FROM ($sql) AS total";
 $countStmt = $pdo->prepare($countSql);
 $countStmt->execute($params);
 $total_customers = (int)$countStmt->fetchColumn();
-$total_pages = max(1, ceil($total_customers / $perPage));
+$total_pages = max(1, (int) ceil($total_customers / $perPage));
+$page = min($page, $total_pages);
 $offset = ($page - 1) * $perPage;
 
 // Add LIMIT for pagination
-$sql .= " LIMIT $perPage OFFSET $offset";
+$sql = "SELECT name, mobile, address_city FROM ($sql) AS unique_customers
+    ORDER BY name, mobile, address_city LIMIT $perPage OFFSET $offset";
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $customers = $stmt->fetchAll();
@@ -384,7 +413,9 @@ $customers = $stmt->fetchAll();
                 <td><?= htmlspecialchars(vs_format_mobile_for_display($c['mobile'] ?? '')) ?></td>
                 <td><?= htmlspecialchars($c['address_city']) ?></td>
                 <td>
-                    <button class="action-btn" style="background:#25D366;color:#fff;padding:6px 12px;border:none;border-radius:4px;font-weight:600;cursor:pointer;font-size:0.9em;" onclick="openCustMsgModal('<?= htmlspecialchars(addslashes($c['name'])) ?>', '<?= htmlspecialchars($c['mobile']) ?>')">Send Msg</button>
+                    <?php if ($c['mobile'] !== ''): ?>
+                        <button class="action-btn" style="background:#25D366;color:#fff;padding:6px 12px;border:none;border-radius:4px;font-weight:600;cursor:pointer;font-size:0.9em;" data-customer-name="<?= htmlspecialchars($c['name'], ENT_QUOTES, 'UTF-8') ?>" data-customer-mobile="<?= htmlspecialchars($c['mobile'], ENT_QUOTES, 'UTF-8') ?>" onclick="openCustMsgModal(this.dataset.customerName, this.dataset.customerMobile)">Send Msg</button>
+                    <?php endif; ?>
                 </td>
             </tr>
         <?php endforeach; endif; ?>

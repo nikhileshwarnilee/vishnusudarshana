@@ -116,21 +116,24 @@
         }
     }
 
-    function sendCustomerReminder(customerId) {
+    function sendCustomerReminder(customerId, invoiceId) {
         var fields = new URLSearchParams({action: 'send_due_reminder', customer_id: customerId});
+        if (invoiceId > 0) fields.set('invoice_id', invoiceId);
         return post('send_due_reminder.php', fields);
     }
 
     async function sendReminder(button, row) {
         var customer = row.dataset.customerName;
-        if (sendingReminders || !window.confirm('Send a WhatsApp reminder to ' + customer + ' for their total outstanding balance?')) return;
+        var invoiceId = Number(row.dataset.invoiceId);
+        var reminderScope = invoiceId > 0 ? 'the balance on INV-' + invoiceId : 'their total outstanding balance';
+        if (sendingReminders || !window.confirm('Send a WhatsApp reminder to ' + customer + ' for ' + reminderScope + '?')) return;
         sendingReminders = true;
         button.disabled = true;
         showFeedback(feedback, 'Sending reminder to ' + customer + '…');
         feedback.scrollIntoView({block: 'nearest'});
         try {
-            await sendCustomerReminder(row.dataset.customerId);
-            showFeedback(feedback, 'Reminder sent to ' + customer + '.');
+            await sendCustomerReminder(row.dataset.customerId, invoiceId);
+            showFeedback(feedback, 'Reminder sent to ' + customer + (invoiceId > 0 ? ' for INV-' + invoiceId : '') + '.');
         } catch (error) {
             showFeedback(feedback, error.message, true);
         } finally {

@@ -16,7 +16,7 @@ require_once __DIR__ . '/../includes/top-menu.php';
         h1 { color: #800000; margin-bottom: 18px; }
         .filter-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
         .filter-bar input { min-width: 220px; padding: 7px 12px; border-radius: 6px; font-size: 1em; border: 1px solid #ddd; }
-        .filter-bar .btn-main { padding: 8px 16px; background: #800000; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+        .filter-bar .btn-main { padding: 8px 16px; background: #800000; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; text-decoration: none; }
         .filter-bar .btn-main:hover { background: #600000; }
         table { width: 100%; border-collapse: collapse; background: #fff; box-shadow: 0 2px 12px #e0bebe22; border-radius: 12px; table-layout: auto; font-size: 0.85em; }
         table th, table td { padding: 8px 6px; text-align: left; border-bottom: 1px solid #f3caca; white-space: nowrap; }
@@ -80,6 +80,9 @@ require_once __DIR__ . '/../includes/top-menu.php';
     <div class="filter-bar" style="margin-bottom:12px;">
         <input type="text" id="search-input" placeholder="Search by Name or Mobile" style="flex:1 1 260px;min-width:220px;" />
         <button type="button" class="btn-main" id="search-btn">Search</button>
+        <?php if (vs_admin_can_access_route((int) $_SESSION['user_id'], 'reception/closed-visitors-log.php', 'view')): ?>
+            <a class="btn-main" href="closed-visitors-log.php">Closed Visitor Logs</a>
+        <?php endif; ?>
     </div>
     <form id="add-visitor-form" class="filter-bar" autocomplete="off" style="margin-bottom:24px;flex-direction:column;align-items:flex-start;gap:0;">
         <div style="display:flex;gap:12px;width:100%;margin-bottom:10px;flex-wrap:wrap;">

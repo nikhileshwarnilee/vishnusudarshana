@@ -320,7 +320,8 @@ if (!function_exists('vs_dashboard_build')) {
             vs_dashboard_can_view($permissions, 'Reception', 'Customer Database')
             || vs_dashboard_can_view($permissions, 'CRM', 'Customer Database');
         $canCifHome = vs_dashboard_can_view($permissions, 'CIF', 'CIF Home');
-        $canCifClients = vs_dashboard_can_view($permissions, 'CIF', 'Clients');
+        $canCifClients = vs_dashboard_can_view($permissions, 'Reception', 'Clients')
+            || vs_dashboard_can_view($permissions, 'CIF', 'Clients');
         $canSchedule = vs_dashboard_can_view($permissions, 'Schedule', 'Manage Schedule');
         $canSiteBlogs = vs_dashboard_can_view($permissions, 'Site Mgt', 'Blogs Management');
         $canBillingDues = vs_dashboard_can_view($permissions, 'Billing', 'Customer Dues');
