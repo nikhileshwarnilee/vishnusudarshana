@@ -244,6 +244,8 @@ require_once __DIR__ . '/../includes/top-menu.php';
         .notice.warn { background:#fff7e3; color:#8a5a00; }
         .card { background:#fff; border-radius:16px; box-shadow:0 2px 14px #e0bebe22; padding:18px; margin-bottom:20px; }
         .form-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; }
+        .visit-form-card > summary { cursor:pointer; color:#800000; font-size:1.25rem; font-weight:700; }
+        .visit-form-card[open] > summary { margin-bottom:14px; }
         .form-group { display:flex; flex-direction:column; gap:6px; }
         .form-group.full { grid-column:1 / -1; }
         label { color:#800000; font-weight:700; font-size:0.95em; }
@@ -369,13 +371,11 @@ require_once __DIR__ . '/../includes/top-menu.php';
         </div>
     <?php endif; ?>
 
-    <div class="card">
-        <div class="section-title">
-            <h2 style="margin:0;color:#800000;"><?php echo $editVisit ? 'Edit Vastu Visit' : 'Add Vastu Visit'; ?></h2>
-            <?php if ($editVisit && (string)($editVisit['status'] ?? '') === 'closed'): ?>
-                <span class="small">You are editing a closed vastu visit.</span>
-            <?php endif; ?>
-        </div>
+    <details class="card visit-form-card"<?php echo $editVisit || !empty($errors) ? ' open' : ''; ?>>
+        <summary><?php echo $editVisit ? 'Edit Vastu Visit' : 'Add Vastu Visit'; ?></summary>
+        <?php if ($editVisit && (string)($editVisit['status'] ?? '') === 'closed'): ?>
+            <p class="small">You are editing a closed vastu visit.</p>
+        <?php endif; ?>
         <form method="post" autocomplete="off">
             <input type="hidden" name="action" value="save_visit">
             <input type="hidden" name="visit_id" value="<?php echo (int)($editVisit['id'] ?? 0); ?>">
@@ -431,7 +431,7 @@ require_once __DIR__ . '/../includes/top-menu.php';
                 <?php endif; ?>
             </div>
         </form>
-    </div>
+    </details>
 
     <?php if (empty($groupedVisits)): ?>
         <div class="empty-state">No open vastu visits found.</div>

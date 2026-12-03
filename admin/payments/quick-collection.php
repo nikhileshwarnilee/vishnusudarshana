@@ -155,11 +155,23 @@ if ($action !== '') {
             }
 
             $customerId = (int)($_POST['customer_id'] ?? 0);
-            $invoiceId = filter_var($_POST['invoice_id'] ?? '0', FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-            if ($invoiceId === false) {
-                vs_quick_collection_json(['success' => false, 'error' => 'Select a valid bill.'], 422);
+            $requestedIds = $_POST['invoice_ids'] ?? [];
+            $legacyId = filter_var($_POST['invoice_id'] ?? '0', FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+            if (!is_array($requestedIds) || $legacyId === false) {
+                vs_quick_collection_json(['success' => false, 'error' => 'Select valid bills.'], 422);
             }
-            if ($invoiceId > 0 ? !$canCollectBill : !$canSaveInvoice) {
+            if (!$requestedIds && $legacyId > 0) {
+                $requestedIds = [$legacyId];
+            }
+            $invoiceIds = [];
+            foreach ($requestedIds as $requestedId) {
+                $id = filter_var($requestedId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($id === false) {
+                    vs_quick_collection_json(['success' => false, 'error' => 'Select valid bills.'], 422);
+                }
+                $invoiceIds[$id] = $id;
+            }
+            if ($invoiceIds ? !$canCollectBill : !$canSaveInvoice) {
                 vs_quick_collection_json(['success' => false, 'error' => 'You do not have permission for this billing action.'], 403);
             }
             $newCustomerName = trim((string)($_POST['new_customer_name'] ?? ''));
@@ -178,7 +190,7 @@ if ($action !== '') {
             if ($paidAmountInput !== '' && (!is_numeric($paidAmountInput) || !is_finite($paidAmount) || $paidAmount < 0 || round($paidAmount, 2) !== $paidAmount)) {
                 vs_quick_collection_json(['success' => false, 'error' => 'Enter a valid paid amount with up to two decimal places.'], 422);
             }
-            if ($invoiceId > 0) {
+            if ($invoiceIds) {
                 if ($customerId <= 0 || $paidAmount <= 0) {
                     vs_quick_collection_json(['success' => false, 'error' => 'Select a customer and enter an amount to pay.'], 422);
                 }
@@ -197,19 +209,31 @@ if ($action !== '') {
             $pdo->beginTransaction();
             try {
                 $balance = $totalAmount;
-                if ($invoiceId > 0) {
-                    $billStmt = $pdo->prepare('SELECT total_amount - COALESCE(paid_amount, 0) FROM invoices WHERE id = ? AND customer_id = ? FOR UPDATE');
-                    $billStmt->execute([$invoiceId, $customerId]);
-                    $pending = $billStmt->fetchColumn();
-                    if ($pending === false) {
-                        throw new DomainException('That bill is unavailable for the selected customer.');
+                $bills = [];
+                if ($invoiceIds) {
+                    $placeholders = implode(', ', array_fill(0, count($invoiceIds), '?'));
+                    $billStmt = $pdo->prepare("
+                        SELECT id, total_amount - COALESCE(paid_amount, 0) AS pending_amount
+                        FROM invoices
+                        WHERE customer_id = ? AND id IN ($placeholders)
+                        ORDER BY invoice_date ASC, id ASC
+                        FOR UPDATE
+                    ");
+                    $billStmt->execute(array_merge([$customerId], array_values($invoiceIds)));
+                    $bills = $billStmt->fetchAll(PDO::FETCH_ASSOC);
+                    if (count($bills) !== count($invoiceIds)) {
+                        throw new DomainException('One or more bills are unavailable for the selected customer.');
                     }
-                    $balance = (float) $pending;
-                    if ($balance <= 0) {
-                        throw new DomainException('This bill is already paid. Select another bill.');
+                    $balance = 0.0;
+                    foreach ($bills as $bill) {
+                        if ((float) $bill['pending_amount'] <= 0) {
+                            throw new DomainException('A selected bill is already paid. Reload the page to see the current balances.');
+                        }
+                        $balance += (float) $bill['pending_amount'];
                     }
+                    $balance = round($balance, 2);
                     if ($paidAmount > $balance) {
-                        throw new DomainException('The current pending amount is ₹' . number_format($balance, 2) . '. Enter that amount or less.');
+                        throw new DomainException('Enter ' . number_format($balance, 2) . ' or less for the selected bills.');
                     }
                 } elseif ($customerId > 0) {
                     $customerStmt = $pdo->prepare('SELECT id FROM customers WHERE id = ? LIMIT 1');
@@ -233,20 +257,29 @@ if ($action !== '') {
                     $customerId = (int)$pdo->lastInsertId();
                 }
 
-                if ($invoiceId === 0) {
+                if (!$bills) {
                     $invoiceStmt = $pdo->prepare('INSERT INTO invoices (customer_id, invoice_date, notes, total_qty, total_amount, paid_amount, created_at) VALUES (?, ?, ?, 1, ?, 0, ?)');
                     $invoiceStmt->execute([$customerId, $invoiceDate, $note, $totalAmount, date('Y-m-d H:i:s')]);
                     $invoiceId = (int)$pdo->lastInsertId();
 
                     $itemStmt = $pdo->prepare('INSERT INTO invoice_items (invoice_id, product_name, qty, amount) VALUES (?, ?, 1, ?)');
                     $itemStmt->execute([$invoiceId, $serviceName, $totalAmount]);
+                    $bills = [['id' => $invoiceId, 'pending_amount' => $totalAmount]];
                 }
 
                 if ($paidAmount > 0) {
                     $updateInvoice = $pdo->prepare('UPDATE invoices SET paid_amount = COALESCE(paid_amount, 0) + ? WHERE id = ?');
-                    $updateInvoice->execute([$paidAmount, $invoiceId]);
                     $paymentStmt = $pdo->prepare('INSERT INTO payments (customer_id, invoice_id, paid_date, paid_amount, note, method, transaction_details) VALUES (?, ?, ?, ?, ?, ?, ?)');
-                    $paymentStmt->execute([$customerId, $invoiceId, $invoiceDate, $paidAmount, $note, '', '']);
+                    $unallocated = $paidAmount;
+                    foreach ($bills as $bill) {
+                        if ($unallocated <= 0) {
+                            break;
+                        }
+                        $applied = min($unallocated, (float) $bill['pending_amount']);
+                        $updateInvoice->execute([$applied, $bill['id']]);
+                        $paymentStmt->execute([$customerId, $bill['id'], $invoiceDate, $applied, $note, '', '']);
+                        $unallocated = round($unallocated - $applied, 2);
+                    }
                 }
 
                 $pdo->commit();
@@ -260,8 +293,8 @@ if ($action !== '') {
             vs_quick_collection_json([
                 'success' => true,
                 'customer_id' => $customerId,
-                'invoice_id' => $invoiceId,
-                'message' => 'Saved. Remaining for this bill: ₹' . number_format($balance - $paidAmount, 2),
+                'invoice_id' => (int) $bills[0]['id'],
+                'message' => 'Saved. Remaining balance: ₹' . number_format($balance - $paidAmount, 2),
             ]);
         }
 
@@ -328,7 +361,7 @@ $today = date('Y-m-d');
         .bill-options { max-height:200px; overflow-y:auto; }
         .bill-choice { display:flex; align-items:center; gap:9px; min-height:44px; margin:0 0 5px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
         .bill-choice:has(input:checked) { border-color:#92bd9e; background:var(--soft); }
-        .bill-choice input[type="radio"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--green); }
+        .bill-choice input { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--green); }
         .bill-choice .bill-text { flex:1; min-width:0; overflow-wrap:anywhere; }
         .bill-choice small { display:block; margin-top:3px; color:var(--muted); font-size:.75rem; font-weight:400; }
         .bill-choice .bill-due { margin-left:auto; color:var(--green-dark); white-space:nowrap; }
@@ -444,9 +477,10 @@ $today = date('Y-m-d');
             <h2 class="card-title">Bill details</h2>
             <p id="pendingBillsStatus" class="empty" role="status" hidden></p>
             <fieldset id="billPicker" class="bill-picker" hidden>
-                <legend>Choose a bill</legend>
-                <label class="bill-choice"><input type="radio" id="newBill" name="invoice_id" value="0" checked><span>New bill</span></label>
+                <legend>Select pending bills or start a new bill</legend>
+                <label class="bill-choice"><input type="radio" id="newBill" checked><span>New bill</span></label>
                 <div id="pendingBillOptions" class="bill-options" aria-label="Pending bills"></div>
+                <p id="paymentOrder" class="empty" hidden>Partial payments go to the oldest selected bill first.</p>
             </fieldset>
             <div class="field" id="serviceLookup">
                 <label for="serviceName">Product or service</label>
@@ -455,7 +489,7 @@ $today = date('Y-m-d');
             </div>
             <div class="amounts">
                 <div class="field" id="billTotalField"><label for="totalAmount">Bill total</label><input id="totalAmount" name="total_amount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" enterkeyhint="next" required></div>
-                <div class="field" id="pendingAmountField" hidden><label for="pendingAmount">Pending amount</label><output id="pendingAmount" class="pending-amount">₹0.00</output></div>
+                <div class="field" id="pendingAmountField" hidden><label for="pendingAmount">Selected bills total due</label><output id="pendingAmount" class="pending-amount">₹0.00</output></div>
                 <div class="field"><label for="paidAmount">Paid now</label><input id="paidAmount" name="paid_amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" enterkeyhint="done"></div>
             </div>
             <div class="amount-tools">
@@ -528,7 +562,7 @@ $today = date('Y-m-d');
     var historyStatus = document.getElementById('historyStatus');
     var historyContent = document.getElementById('historyContent');
     var selectedCustomer = null;
-    var selectedBill = null;
+    var selectedBills = new Map();
     var pendingBillsVersion = 0;
     var historyVersion = 0;
     var payingInFull = false;
@@ -550,25 +584,28 @@ $today = date('Y-m-d');
     }
 
     function billAmount() {
-        return selectedBill ? Number(selectedBill.pending_amount) : Number(totalAmount.value || 0);
+        if (!selectedBills.size) return Number(totalAmount.value || 0);
+        var totalCents = 0;
+        selectedBills.forEach(function (bill) {
+            totalCents += Math.round(Number(bill.pending_amount) * 100);
+        });
+        return totalCents / 100;
     }
 
     function updateRemaining() {
-        if (payingInFull) paidAmount.value = selectedBill ? selectedBill.pending_amount : totalAmount.value;
+        if (payingInFull) paidAmount.value = selectedBills.size ? billAmount().toFixed(2) : totalAmount.value;
         var remaining = Math.max(0, billAmount() - Number(paidAmount.value || 0));
         remainingAmount.textContent = money(remaining);
     }
 
-    function selectBill(bill) {
-        if (selectedBill !== bill) {
-            payingInFull = false;
-            paidAmount.value = '';
-        }
-        selectedBill = bill;
-        var isPending = bill !== null;
+    function updateBillSelection() {
+        payingInFull = false;
+        paidAmount.value = '';
+        var isPending = selectedBills.size > 0;
+        document.getElementById('paymentOrder').hidden = selectedBills.size < 2;
         newBill.checked = !isPending;
         serviceName.disabled = isPending;
-        serviceName.placeholder = isPending ? 'From the selected bill' : 'Search or enter a name';
+        serviceName.placeholder = isPending ? 'From the selected bills' : 'Search or enter a name';
         totalAmount.disabled = isPending;
         billTotalField.hidden = isPending;
         pendingAmountField.hidden = !isPending;
@@ -576,7 +613,7 @@ $today = date('Y-m-d');
         paidAmount.required = isPending;
         saveButton.disabled = !isPending && saveButton.dataset.canCreate === '0';
         paidAmount.min = isPending ? '0.01' : '0';
-        if (isPending) paidAmount.max = bill.pending_amount;
+        if (isPending) paidAmount.max = billAmount().toFixed(2);
         else paidAmount.removeAttribute('max');
         services.clear();
         updateRemaining();
@@ -599,10 +636,10 @@ $today = date('Y-m-d');
                 data.bills.forEach(function (bill) {
                     var option = document.createElement('label');
                     option.className = 'bill-choice';
-                    var radio = document.createElement('input');
-                    radio.type = 'radio';
-                    radio.name = 'invoice_id';
-                    radio.value = bill.id;
+                    var checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.name = 'invoice_ids[]';
+                    checkbox.value = bill.id;
                     var text = document.createElement('span');
                     text.className = 'bill-text';
                     text.textContent = bill.services || 'Bill #' + bill.id;
@@ -612,12 +649,12 @@ $today = date('Y-m-d');
                     var due = document.createElement('strong');
                     due.className = 'bill-due';
                     due.textContent = money(bill.pending_amount) + ' due';
-                    option.append(radio, text, due);
+                    option.append(checkbox, text, due);
                     pendingBillOptions.appendChild(option);
-                    radio.addEventListener('change', function () {
-                        if (!radio.checked) return;
-                        selectBill(bill);
-                        paidAmount.focus();
+                    checkbox.addEventListener('change', function () {
+                        if (checkbox.checked) selectedBills.set(bill.id, bill);
+                        else selectedBills.delete(bill.id);
+                        updateBillSelection();
                     });
                 });
             })
@@ -668,7 +705,8 @@ $today = date('Y-m-d');
         billPicker.hidden = true;
         pendingBillsStatus.hidden = true;
         pendingBillOptions.replaceChildren();
-        selectBill(null);
+        selectedBills.clear();
+        updateBillSelection();
         customerLookup.hidden = mode !== 'search';
         selectedCard.hidden = mode !== 'selected';
         newCustomerFields.hidden = mode !== 'new';
@@ -807,7 +845,11 @@ $today = date('Y-m-d');
     document.getElementById('changeCustomer').addEventListener('click', openCustomerSearch);
     newBill.addEventListener('change', function () {
         if (newBill.checked) {
-            selectBill(null);
+            pendingBillOptions.querySelectorAll('input:checked').forEach(function (checkbox) {
+                checkbox.checked = false;
+            });
+            selectedBills.clear();
+            updateBillSelection();
             serviceName.focus();
         }
     });
@@ -838,7 +880,7 @@ $today = date('Y-m-d');
         updateRemaining();
     });
     document.getElementById('payInFull').addEventListener('click', function () {
-        if (!selectedBill && !totalAmount.checkValidity()) {
+        if (!selectedBills.size && !totalAmount.checkValidity()) {
             totalAmount.reportValidity();
             totalAmount.focus();
             return;
@@ -851,7 +893,7 @@ $today = date('Y-m-d');
         event.preventDefault();
         if (saveButton.disabled) return;
         if (Number(paidAmount.value || 0) > billAmount()) {
-            setMessage(selectedBill ? 'Paid amount cannot exceed the pending amount.' : 'Paid amount cannot exceed the bill total.', 'error');
+            setMessage(selectedBills.size ? 'Paid amount cannot exceed the pending amount.' : 'Paid amount cannot exceed the bill total.', 'error');
             paidAmount.focus();
             return;
         }

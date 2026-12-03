@@ -260,18 +260,20 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             font-weight: 700;
             color: #800000;
         }
-        .call-btn, .present-btn, .complete-btn, .revert-btn, .delete-btn {
+        .call-btn, .present-btn, .complete-btn, .revert-btn, .skip-btn, .unskip-btn, .delete-btn {
             font-size: 0.95em;
-            padding: 6px 12px;
+            padding: 4px 10px;
             border: none;
-            border-radius: 6px;
+            border-radius: 4px;
             cursor: pointer;
             margin-right: 6px;
         }
-        .call-btn { background: #d18b00; color: #fff; }
-        .present-btn, .complete-btn { background: #1a8917; color: #fff; }
-        .revert-btn { background: #888; color: #fff; }
-        .delete-btn { background: #c00; color: #fff; }
+        .call-btn { background: #9a5700; color: #fff; }
+        .present-btn, .complete-btn { background: #217a35; color: #fff; }
+        .revert-btn { background: #67368f; color: #fff; }
+        .skip-btn { background: #ffe08a; color: #522e09; }
+        .unskip-btn { background: #1c5fa8; color: #fff; }
+        .delete-btn { background: #c00; color: #fff; margin-right: 0; }
         .called-row td {
             background: #fff4cf !important;
         }
@@ -567,17 +569,17 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     </td>
                     <td>
                         <?php if ($bookingStatus === 'completed'): ?>
-                            <button class="revert-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#888;color:#fff;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Revert</button>
+                            <button class="revert-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Revert</button>
                         <?php elseif ($bookingStatus === 'skip'): ?>
-                            <button class="unskip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#888;color:#fff;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Unskip</button>
+                            <button class="unskip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Unskip</button>
                         <?php elseif ($bookingStatus === 'called'): ?>
-                            <button class="present-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#1a8917;color:#fff;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Present</button>
-                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#ffc107;color:#333;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Skip</button>
+                            <button class="present-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Present</button>
+                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button>
                         <?php else: ?>
-                            <button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#d18b00;color:#fff;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Call</button>
-                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#ffc107;color:#333;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;margin-right:6px;">Skip</button>
+                            <button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Call</button>
+                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button>
                         <?php endif; ?>
-                        <button class="delete-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" style="background:#c00;color:#fff;padding:4px 10px;border:none;border-radius:4px;cursor:pointer;">Delete</button>
+                        <button class="delete-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Delete</button>
                     </td>
                     <td><?= htmlspecialchars($b['created_at']) ?></td>
                 </tr>

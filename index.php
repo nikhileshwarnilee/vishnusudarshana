@@ -84,7 +84,7 @@ function getPanchangValue($key, $default = '—') {
     <!-- Devotionals Section: Unified Header and Cards -->
     <section class="devotional-cards-section">
         <div class="devotional-section-header" style="text-align:center;">
-            <h2 class="devotional-section-title">Why Vishnusudarshana &amp; How It Helps You</h2>
+            <h2 class="devotional-section-title">Why Vishnusudarshana.com &amp; How It Helps You</h2>
             <div class="devotional-section-subtext">Traditional Vedic services, made simple through a respectful online process.</div>
             <div class="devotional-section-divider"></div>
         </div>
