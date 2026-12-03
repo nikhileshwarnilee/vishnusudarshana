@@ -6,6 +6,7 @@
     var submit = document.getElementById('billingActionSubmit');
     var state = null;
     var busy = false;
+    var sendingReminders = false;
 
     function showFeedback(element, message, error) {
         element.textContent = message;
@@ -17,13 +18,14 @@
         return fetch(url, Object.assign({
             headers: {'Accept': 'application/json'},
             credentials: 'same-origin'
-        }, options)).then(function (response) {
-            return response.json().then(function (data) {
-                if (!response.ok || data.success === false || data.error) {
-                    throw new Error(data.error || data.message || 'The request could not be completed.');
-                }
-                return data;
-            });
+        }, options)).then(async function (response) {
+            var data = await response.json().catch(function () { return null; });
+            if (!response.ok || !data || data.success === false || data.error) {
+                var error = new Error((data && (data.error || data.message)) || 'The request could not be completed.');
+                error.status = response.status;
+                throw error;
+            }
+            return data;
         });
     }
 
@@ -86,33 +88,119 @@
         }
     }
 
-    function sendReminder(button, row) {
-        var customer = row && row.dataset.customerName;
-        var question = customer
-            ? 'Send a WhatsApp reminder for the current balance to ' + customer + '?'
-            : 'Send WhatsApp reminders to all customers with dues, including customers outside the current filters?';
-        if (!window.confirm(question)) return;
+    async function loadInvoices(panel, url, moveFocus) {
+        if (panel.getAttribute('aria-busy') === 'true') return;
+        var target = panel.querySelector('.billing-invoice-panel') || panel;
+        var status = target.querySelector('[role="status"]') || document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.textContent = 'Loading invoices…';
+        target.prepend(status);
+        panel.setAttribute('aria-busy', 'true');
+        try {
+            var response = await fetch(url, {credentials: 'same-origin'});
+            if (!response.ok) throw new Error();
+            var page = new DOMParser().parseFromString(await response.text(), 'text/html');
+            var results = page.querySelector('[data-invoice-results]');
+            if (!results) throw new Error();
+            target.replaceChildren(results);
+            panel.dataset.loaded = 'true';
+            if (moveFocus && !panel.hidden) {
+                results.tabIndex = -1;
+                results.focus();
+            }
+        } catch {
+            status.textContent = 'Could not load invoices. Try again.';
+            delete panel.dataset.loaded;
+        } finally {
+            panel.removeAttribute('aria-busy');
+        }
+    }
+
+    function sendCustomerReminder(customerId) {
+        var fields = new URLSearchParams({action: 'send_due_reminder', customer_id: customerId});
+        return post('send_due_reminder.php', fields);
+    }
+
+    async function sendReminder(button, row) {
+        var customer = row.dataset.customerName;
+        if (sendingReminders || !window.confirm('Send a WhatsApp reminder to ' + customer + ' for their total outstanding balance?')) return;
+        sendingReminders = true;
         button.disabled = true;
-        var fields = new URLSearchParams({action: row ? 'send_due_reminder' : 'send_to_all'});
-        if (row) fields.set('customer_id', row.dataset.customerId);
-        post('send_due_reminder.php', fields)
-            .then(function (data) {
-                showFeedback(feedback, data.message || ('Reminder sent to ' + customer + '.'));
-            })
-            .catch(function (error) { showFeedback(feedback, error.message, true); })
-            .finally(function () { button.disabled = false; });
+        showFeedback(feedback, 'Sending reminder to ' + customer + '…');
+        feedback.scrollIntoView({block: 'nearest'});
+        try {
+            await sendCustomerReminder(row.dataset.customerId);
+            showFeedback(feedback, 'Reminder sent to ' + customer + '.');
+        } catch (error) {
+            showFeedback(feedback, error.message, true);
+        } finally {
+            sendingReminders = false;
+            button.disabled = false;
+        }
+    }
+
+    async function sendBulkReminders(button) {
+        if (sendingReminders || !window.confirm('Send a WhatsApp reminder to all customers with outstanding balances, including customers outside these filters? Keep this page open until sending finishes.')) return;
+        sendingReminders = true;
+        button.disabled = true;
+        showFeedback(feedback, 'Checking which customers have dues…');
+        feedback.scrollIntoView({block: 'nearest'});
+        var sent = 0;
+        var failed = 0;
+        try {
+            var recipients = await post('send_due_reminder.php', new URLSearchParams({action: 'due_reminder_recipients'}));
+            var ids = recipients.customer_ids;
+            for (var i = 0; i < ids.length; i++) {
+                showFeedback(feedback, 'Sending WhatsApp reminders (' + (i + 1) + ' of ' + ids.length + ')…');
+                try {
+                    await sendCustomerReminder(ids[i]);
+                    sent++;
+                } catch (error) {
+                    if (error.status === 401 || error.status === 403) {
+                        throw new Error('Your billing access changed. ' + (ids.length - i) + ' reminders were not sent.');
+                    }
+                    failed++;
+                }
+            }
+            var result = 'Reminders sent: ' + sent + '.';
+            if (failed) result += ' Failed: ' + failed + '.';
+            if (recipients.skipped) result += ' Skipped without a name or valid mobile number: ' + recipients.skipped + '.';
+            showFeedback(feedback, result, failed > 0);
+        } catch (error) {
+            showFeedback(feedback, 'Reminders sent: ' + sent + '. ' + error.message, true);
+        } finally {
+            sendingReminders = false;
+            button.disabled = false;
+        }
     }
 
     document.addEventListener('click', function (event) {
         document.querySelectorAll('.billing-more[open]').forEach(function (menu) {
             if (!menu.contains(event.target)) menu.open = false;
         });
+        var toggle = event.target.closest('[data-invoice-toggle]');
+        if (toggle) {
+            var panel = document.getElementById(toggle.getAttribute('aria-controls'));
+            panel.hidden = !panel.hidden;
+            toggle.setAttribute('aria-expanded', String(!panel.hidden));
+            if (!panel.hidden && !panel.dataset.loaded) loadInvoices(panel, panel.dataset.invoiceUrl, false);
+            return;
+        }
+        var invoicePage = event.target.closest('[data-invoice-page]');
+        if (invoicePage && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            var url = new URL(invoicePage.href);
+            url.searchParams.set('inline', '1');
+            loadInvoices(invoicePage.closest('[data-invoice-url]'), url, true);
+            return;
+        }
         var control = event.target.closest('[data-billing-action]');
         if (!control) return;
         var action = control.dataset.billingAction;
         var row = control.closest('.billing-row-actions');
         if (action === 'collect' || action === 'message') openDialog(action, row);
-        if (action === 'remind' || action === 'remind-all') sendReminder(control, row);
+        if (action === 'remind') sendReminder(control, row);
+        if (action === 'remind-all') sendBulkReminders(control);
         if (action === 'full' && state.balance > 0) {
             amount.value = state.balance.toFixed(2);
             amount.focus();

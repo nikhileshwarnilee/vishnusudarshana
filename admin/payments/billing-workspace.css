@@ -35,6 +35,10 @@ body { margin:0; background:#f3f6f4; color:#1e2d25; font-family:"Segoe UI",Arial
 .billing-item-name { max-width:36ch; }
 .billing-table a { color:var(--dark); }
 .billing-table .number { white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums; }
+.billing-invoice-panel { background:#f7faf8; }
+.billing-invoice-row > td { padding:0 12px 12px; background:#f7faf8; }
+.billing-invoice-panel > [data-invoice-results] { border:1px solid var(--line); background:#fff; }
+.billing-invoice-panel > [role="status"] { margin:0; padding:12px; }
 .billing-balance { display:inline-block; background:var(--soft); color:var(--green); padding:4px 6px; border-radius:5px; font-weight:700; }
 .billing-balance.has-due { color:#823710; background:#fff0e4; }
 .billing-more { position:relative; }
@@ -69,6 +73,9 @@ body { margin:0; background:#f3f6f4; color:#1e2d25; font-family:"Segoe UI",Arial
     .billing-table td, .billing-table td.number { display:block; padding:2px; border:0; text-align:left; }
     .billing-table td::before { display:block; content:attr(data-label); margin-bottom:3px; color:var(--muted); font-size:.72rem; }
     .billing-table td:last-child { grid-column:1 / -1; }
+    .billing-table .billing-invoice-row { display:block; padding:0 8px 8px; }
+    .billing-invoice-row > td { padding:0; }
+    .billing-invoice-row > td::before { display:none; }
     .billing .billing-button.small, .billing-more-actions a, .billing-more-actions button { min-height:40px; }
     .billing-more-actions { position:static; margin-bottom:2px; box-shadow:none; }
     .billing :is(input:not([type=hidden]),select,textarea) { font-size:16px; }

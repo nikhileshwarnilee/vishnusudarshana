@@ -12,7 +12,13 @@ $canDeleteInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUs
 $canViewPayments = vs_admin_user_has_permission($billingUserId, 'Billing', 'All Payments', 'view');
 $canCreateInvoice = vs_admin_user_has_permission($billingUserId, 'Billing', 'Create Invoice', 'view');
 
-$isDues = $canViewDues && (($_GET['view'] ?? '') === 'dues' || !$canViewInvoices);
+$inlineInvoices = ($_GET['inline'] ?? '') === '1';
+if ($inlineInvoices && !$canViewInvoices) {
+    http_response_code(403);
+    exit;
+}
+
+$isDues = !$inlineInvoices && $canViewDues && (($_GET['view'] ?? '') === 'dues' || !$canViewInvoices);
 $view = $isDues ? 'dues' : 'invoices';
 $search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
 $customerId = max(0, (int) ($_GET['customer_id'] ?? 0));
@@ -98,17 +104,20 @@ $totalPages = max(1, (int) ceil($billingTotals['row_count'] / $perPage));
 $page = min($totalPages, max(1, (int) ($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $perPage;
 $billingRows = $queryBilling("SELECT * $resultsSql ORDER BY $order LIMIT $perPage OFFSET $offset", $params)->fetchAll(PDO::FETCH_ASSOC);
-$billingCustomers = $queryBilling('SELECT id, name, mobile FROM customers ORDER BY name ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
-$today = date('Y-m-d');
-$todayCollected = $canViewDues || $canViewPayments
-    ? $queryBilling('SELECT COALESCE(SUM(paid_amount), 0) FROM payments WHERE paid_date = ?', [$today])->fetchColumn() : null;
-$notice = [
-    'updated' => 'Invoice updated.',
-    'deleted' => 'Invoice deleted.',
-    'notfound' => 'Invoice could not be found.',
-    'collected' => 'Payment recorded.',
-][is_string($_GET['msg'] ?? null) ? $_GET['msg'] : ''] ?? '';
+if (!$inlineInvoices) {
+    $billingCustomers = $queryBilling('SELECT id, name, mobile FROM customers ORDER BY name ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $today = date('Y-m-d');
+    $todayCollected = $canViewDues || $canViewPayments
+        ? $queryBilling('SELECT COALESCE(SUM(paid_amount), 0) FROM payments WHERE paid_date = ?', [$today])->fetchColumn() : null;
+    $notice = [
+        'updated' => 'Invoice updated.',
+        'deleted' => 'Invoice deleted.',
+        'notfound' => 'Invoice could not be found.',
+        'collected' => 'Payment recorded.',
+    ][is_string($_GET['msg'] ?? null) ? $_GET['msg'] : ''] ?? '';
+}
 ?>
+<?php if (!$inlineInvoices): ?>
 <!doctype html>
 <html lang="en">
 <head>
@@ -124,7 +133,6 @@ $notice = [
     <header class="billing-header">
         <h1>Invoices &amp; Dues</h1>
         <div class="billing-actions">
-            <?php if ($canViewPayments): ?><a class="billing-button" href="payments.php">All payments</a><?php endif; ?>
             <?php if ($canCreateInvoice): ?><a class="billing-button primary" href="create-invoice.php">Create invoice</a><?php endif; ?>
         </div>
     </header>
@@ -141,11 +149,18 @@ $notice = [
     <section class="billing-card">
         <div class="billing-toolbar">
             <nav class="billing-tabs" aria-label="Billing views">
-                <?php if ($canViewInvoices): ?><a href="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all'])) ?>" <?= !$isDues ? 'aria-current="page"' : '' ?>>Invoices</a><?php endif; ?>
+                <?php if ($isDues && $canViewInvoices): ?>
+                    <button type="button" class="billing-button small" aria-expanded="false" aria-controls="billingInvoicePanel" data-invoice-toggle>Invoices</button>
+                <?php elseif ($canViewInvoices): ?>
+                    <a href="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all'])) ?>" aria-current="page">Invoices</a>
+                <?php endif; ?>
                 <?php if ($canViewDues): ?><a href="<?= $esc($billingUrl(['view' => 'dues', 'status' => 'pending'])) ?>" <?= $isDues ? 'aria-current="page"' : '' ?>>Customer dues</a><?php endif; ?>
             </nav>
-            <?php if ($isDues && $canManageDues): ?><button type="button" class="billing-button" data-billing-action="remind-all">Remind all with dues</button><?php endif; ?>
+            <?php if ($isDues && $canManageDues): ?><button type="button" class="billing-button" data-billing-action="remind-all">Send WhatsApp reminders to all with dues</button><?php endif; ?>
         </div>
+        <?php if ($isDues && $canViewInvoices): ?>
+            <div id="billingInvoicePanel" class="billing-invoice-panel" data-invoice-url="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all', 'inline' => 1])) ?>" hidden></div>
+        <?php endif; ?>
 
         <form class="billing-filters" method="get" action="invoice-list.php">
             <input type="hidden" name="view" value="<?= $view ?>">
@@ -164,7 +179,9 @@ $notice = [
             <label>To<input type="date" name="to_date" value="<?= $esc($to) ?>"></label>
             <div class="billing-actions"><button type="submit" class="billing-button primary">Apply</button><a class="billing-clear" href="invoice-list.php?view=<?= $view ?>">Clear</a></div>
         </form>
+<?php endif; ?>
 
+    <?php if ($inlineInvoices): ?><div data-invoice-results><?php endif; ?>
         <?php if (!$billingRows): ?>
             <p class="billing-empty"><?= $isDues ? 'No customers match these filters.' : 'No invoices match these filters.' ?></p>
         <?php else: ?>
@@ -183,11 +200,19 @@ $notice = [
                         $billId = $isDues ? 0 : (int) $bill['id'];
                         $balance = (float) $bill['balance'];
                         $mobile = trim((string) $bill['mobile']);
+                        $showCustomerInvoices = $isDues && $canViewInvoices && (int) $bill['invoice_count'] > 0;
+                        $invoicePanelId = 'billingInvoices-' . $billCustomerId;
                         ?>
                         <tr>
                             <?php if ($isDues): ?>
                                 <td data-label="Customer"><strong><?= $esc($billName) ?></strong><small><?= $esc($mobile) ?></small><small><?= $esc($bill['address']) ?></small></td>
-                                <td data-label="Invoices"><?php if ($canViewInvoices): ?><a href="<?= $esc($billingUrl(['view' => 'invoices', 'customer_id' => $billCustomerId, 'search' => '', 'status' => 'all'])) ?>"><?= (int) $bill['invoice_count'] ?></a><?php else: ?><?= (int) $bill['invoice_count'] ?><?php endif; ?></td>
+                                <td data-label="Invoices">
+                                    <?php if ($showCustomerInvoices): ?>
+                                        <button type="button" class="billing-button small" aria-expanded="false" aria-controls="<?= $invoicePanelId ?>" data-invoice-toggle><?= (int) $bill['invoice_count'] ?> invoices</button>
+                                    <?php else: ?>
+                                        <?= (int) $bill['invoice_count'] ?>
+                                    <?php endif; ?>
+                                </td>
                             <?php else: ?>
                                 <td data-label="Invoice"><a href="view-invoice.php?id=<?= $billId ?>"><strong>INV-<?= $billId ?></strong></a><small><?= $esc($bill['invoice_date']) ?> · <?= (int) $bill['total_qty'] ?> qty</small>
                                     <?php if ($bill['items']): ?><small class="billing-item-name"><?= $esc($bill['items']) ?></small><?php endif; ?>
@@ -202,14 +227,16 @@ $notice = [
                                 <div class="billing-row-actions" data-customer-id="<?= $billCustomerId ?>" data-customer-name="<?= $esc($billName) ?>" data-invoice-id="<?= $billId ?>" data-balance="<?= number_format($balance, 2, '.', '') ?>">
                                     <?php if ($canManageDues && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button primary small" data-billing-action="collect">Collect</button><?php endif; ?>
                                     <?php if (!$isDues): ?><a class="billing-button small" href="view-invoice.php?id=<?= $billId ?>">View</a><?php endif; ?>
-                                    <?php if ($canManageDues && $balance > 0 && $mobile !== '' && $billCustomerId > 0): ?><button type="button" class="billing-button small" data-billing-action="remind">Remind</button><?php endif; ?>
-                                    <?php if ($canViewInvoices || $canViewPayments || ($canManageDues && $mobile !== '')): ?>
+                                    <?php if ($canManageDues && $mobile !== '' && $billCustomerId > 0): ?>
+                                        <?php if ($balance > 0): ?><button type="button" class="billing-button small" data-billing-action="remind">WhatsApp reminder</button><?php endif; ?>
+                                        <button type="button" class="billing-button small" data-billing-action="message">Custom message</button>
+                                    <?php endif; ?>
+                                    <?php if (($billCustomerId > 0 && $canViewPayments) || (!$isDues && $canViewInvoices)): ?>
                                         <details class="billing-more">
                                             <summary class="billing-button small">More</summary>
                                             <div class="billing-more-actions">
-                                                <?php if ($billCustomerId > 0 && $canViewInvoices): ?><a href="view-customer-invoices.php?id=<?= $billCustomerId ?>">Invoice history</a><?php endif; ?>
+                                                <?php if (!$isDues && $canViewInvoices && $billCustomerId > 0): ?><a href="view-customer-invoices.php?id=<?= $billCustomerId ?>">Invoice history</a><?php endif; ?>
                                                 <?php if ($billCustomerId > 0 && $canViewPayments): ?><a href="view-customer-payments.php?id=<?= $billCustomerId ?>">Payment history</a><?php endif; ?>
-                                                <?php if ($billCustomerId > 0 && $canManageDues && $mobile !== ''): ?><button type="button" data-billing-action="message">Send WhatsApp message</button><?php endif; ?>
                                                 <?php if ($billId > 0 && $canEditInvoices): ?><a href="edit-invoice.php?id=<?= $billId ?>">Edit invoice</a><?php endif; ?>
                                                 <?php if ($billId > 0 && $canDeleteInvoices): ?><a class="danger" href="delete-invoice.php?id=<?= $billId ?>" data-billing-action="delete">Delete invoice</a><?php endif; ?>
                                             </div>
@@ -218,6 +245,11 @@ $notice = [
                                 </div>
                             </td>
                         </tr>
+                        <?php if ($showCustomerInvoices): ?>
+                            <tr class="billing-invoice-row" id="<?= $invoicePanelId ?>" data-invoice-url="<?= $esc($billingUrl(['view' => 'invoices', 'customer_id' => $billCustomerId, 'search' => '', 'status' => 'all', 'inline' => 1])) ?>" hidden>
+                                <td colspan="6"><div class="billing-invoice-panel"></div></td>
+                            </tr>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
@@ -225,11 +257,15 @@ $notice = [
             <nav class="billing-pagination" aria-label="Page navigation">
                 <span><?= $offset + 1 ?>–<?= $offset + count($billingRows) ?> of <?= (int) $billingTotals['row_count'] ?></span>
                 <div class="billing-actions">
-                    <?php if ($page > 1): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page - 1])) ?>">Previous</a><?php endif; ?>
-                    <?php if ($page < $totalPages): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page + 1])) ?>">Next</a><?php endif; ?>
+                    <?php if ($page > 1): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page - 1])) ?>" <?= $inlineInvoices ? 'data-invoice-page' : '' ?>>Previous</a><?php endif; ?>
+                    <?php if ($page < $totalPages): ?><a class="billing-button small" href="<?= $esc($billingUrl(['page' => $page + 1])) ?>" <?= $inlineInvoices ? 'data-invoice-page' : '' ?>>Next</a><?php endif; ?>
                 </div>
             </nav>
         <?php endif; ?>
+    <?php if ($inlineInvoices): ?>
+        </div>
+        <?php return; ?>
+    <?php endif; ?>
     </section>
 
     <?php if ($canManageDues): ?>

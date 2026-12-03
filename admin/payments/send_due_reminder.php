@@ -11,6 +11,7 @@ if (!isset($_SESSION['user_id'])) {
     echo json_encode(['success' => false, 'message' => 'Not logged in']);
     exit;
 }
+session_write_close();
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/send_whatsapp.php';
@@ -102,8 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         error_log('Custom message exception: ' . $e->getMessage());
         echo json_encode(['success' => false, 'message' => 'Exception: ' . $e->getMessage()]);
     }
-} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'send_to_all') {
-    // Bulk send to all customers with dues
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['due_reminder_recipients', 'send_to_all'], true)) {
     try {
         // Get all customers with unpaid dues
         $sql = "SELECT c.id, c.name, c.mobile,
@@ -116,7 +116,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         $stmt = $pdo->prepare($sql);
         $stmt->execute();
-        $customers = $stmt->fetchAll();
+        $customers = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if ($_POST['action'] === 'due_reminder_recipients') {
+            $customerIds = [];
+            foreach ($customers as $customer) {
+                if (trim((string) $customer['name']) !== '' && formatWhatsAppPhone((string) $customer['mobile'])) {
+                    $customerIds[] = (int) $customer['id'];
+                }
+            }
+            echo json_encode([
+                'success' => true,
+                'customer_ids' => $customerIds,
+                'skipped' => count($customers) - count($customerIds),
+            ]);
+            exit;
+        }
         
         $count = 0;
         $failed = 0;

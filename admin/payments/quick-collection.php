@@ -423,12 +423,11 @@ $today = date('Y-m-d');
     <header class="top<?= $billingAdminEntry ? '' : ' quick-collection-top' ?>">
         <h1><?= $billingAdminEntry ? 'Create Invoice' : 'Quick Pooja Collection' ?></h1>
         <?php if ($billingAdminEntry): ?>
+            <?php if (vs_admin_can_access_route($billingEntryUserId, 'payments/invoice-list.php', 'view')): ?>
             <nav class="entry-links" aria-label="Billing shortcuts">
-                <a class="link-button" href="create-invoice.php?mode=items">Multi-item invoice</a>
-                <?php if (vs_admin_can_access_route($billingEntryUserId, 'payments/invoice-list.php', 'view')): ?>
-                    <a class="link-button" href="invoice-list.php">Invoices &amp; dues</a>
-                <?php endif; ?>
+                <a class="link-button" href="invoice-list.php">Invoices &amp; dues</a>
             </nav>
+            <?php endif; ?>
         <?php else: ?>
             <button type="button" class="link-button" id="quickCollectionInstall" aria-controls="quickCollectionInstallHelp" aria-expanded="false" hidden>Add to Home Screen</button>
         <?php endif; ?>
