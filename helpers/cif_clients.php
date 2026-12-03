@@ -64,6 +64,28 @@ function cifClientRoot(int $id, array &$parents): int
     return $id;
 }
 
+function cifClientIdentityKeys(array $row): array
+{
+    $name = cifClientTextKey(preg_replace('/\p{P}+/u', ' ', $row['name']) ?? $row['name']);
+    if ($name === '') {
+        return [];
+    }
+
+    $keys = [];
+    if ($row['whatsapp_number'] !== '') {
+        $keys[] = $name . '|phone|' . $row['whatsapp_number'];
+    }
+    if ($row['dob'] !== null) {
+        $keys[] = $name . '|dob|' . $row['dob'];
+    }
+    if (!$keys) {
+        $keys[] = $name . '|details|' . json_encode(array_map('cifClientTextKey', [
+            $row['mobile'], $row['address'], $row['birth_time'], $row['birth_place'],
+        ]), JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+    return $keys;
+}
+
 function getCifClientProfiles(PDO $pdo): array
 {
     $rows = $pdo->query('SELECT id, name, mobile, address, dob, birth_time, birth_place FROM cif_clients ORDER BY id DESC')
@@ -77,27 +99,9 @@ function getCifClientProfiles(PDO $pdo): array
         foreach (['name', 'mobile', 'address', 'birth_time', 'birth_place'] as $field) {
             $row[$field] = (string) $row[$field];
         }
-        $name = cifClientTextKey(preg_replace('/\p{P}+/u', ' ', $row['name']) ?? $row['name']);
         $row['whatsapp_number'] = cifClientWhatsAppNumber($row['mobile']);
         $row['dob'] = cifClientBirthDate((string) $row['dob']);
-        if ($name === '') {
-            continue;
-        }
-
-        $keys = [];
-        if ($row['whatsapp_number'] !== '') {
-            $keys[] = $name . '|phone|' . $row['whatsapp_number'];
-        }
-        if ($row['dob'] !== null) {
-            $keys[] = $name . '|dob|' . $row['dob'];
-        }
-        if ($keys === []) {
-            $keys[] = $name . '|details|' . json_encode(array_map('cifClientTextKey', [
-                (string) $row['mobile'], (string) $row['address'], (string) $row['birth_time'], (string) $row['birth_place'],
-            ]), JSON_INVALID_UTF8_SUBSTITUTE);
-        }
-
-        foreach ($keys as $key) {
+        foreach (cifClientIdentityKeys($row) as $key) {
             if (isset($byIdentity[$key])) {
                 $currentRoot = cifClientRoot($id, $parents);
                 $matchedRoot = cifClientRoot($byIdentity[$key], $parents);
