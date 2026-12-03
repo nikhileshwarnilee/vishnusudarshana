@@ -14,14 +14,13 @@ if (!isset($customers, $directoryUrl)) {
                 <th scope="col">Sources</th>
                 <?php if ($canViewBirth): ?>
                     <th scope="col">Birth details</th>
-                    <th scope="col">Birthday WhatsApp</th>
                 <?php endif; ?>
                 <th scope="col">Actions</th>
             </tr>
         </thead>
         <tbody>
         <?php if (!$customers): ?>
-            <tr><td colspan="<?= $canViewBirth ? 7 : 5 ?>" class="directory-empty"><?= $birthdaysOnly && $search === '' ? 'No birthdays today.' : 'No customers found.' ?></td></tr>
+            <tr><td colspan="<?= $canViewBirth ? 6 : 5 ?>" class="directory-empty"><?= $birthdaysOnly && $search === '' ? 'No birthdays today.' : 'No customers found.' ?></td></tr>
         <?php endif; ?>
         <?php foreach ($customers as $customer): ?>
             <?php
@@ -45,23 +44,6 @@ if (!isset($customers, $directoryUrl)) {
                         <?php endif; ?>
                         <?php if ($customer['birth_time'] !== ''): ?><small><?= $esc($customer['birth_time']) ?></small><?php endif; ?>
                         <?php if ($customer['birth_place'] !== ''): ?><small><?= $esc($customer['birth_place']) ?></small><?php endif; ?>
-                    </td>
-                    <td data-label="Birthday WhatsApp">
-                        <?php if ($phone !== ''): ?>
-                            <?php $optedIn = isset($optIns[$phone]); ?>
-                            <span><?= $optedIn ? 'Opted in' : 'No opt-in recorded' ?></span>
-                            <?php if ($canEdit): ?>
-                                <form method="post" action="<?= $esc($returnUrl) ?>" class="directory-inline">
-                                    <input type="hidden" name="csrf_token" value="<?= $esc($csrf) ?>">
-                                    <input type="hidden" name="action" value="birthday_opt_in">
-                                    <input type="hidden" name="profile_key" value="<?= $esc($customer['key']) ?>">
-                                    <input type="hidden" name="birthday_phone" value="<?= $esc($phone) ?>">
-                                    <button type="submit" name="birthday_opt_in" value="<?= $optedIn ? '0' : '1' ?>" class="directory-button small"><?= $optedIn ? 'Remove opt-in' : 'Record opt-in' ?></button>
-                                </form>
-                            <?php endif; ?>
-                        <?php else: ?>
-                            No valid mobile
-                        <?php endif; ?>
                     </td>
                 <?php endif; ?>
                 <td data-label="Actions">

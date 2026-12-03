@@ -3,7 +3,6 @@ require_once __DIR__ . '/../includes/permissions.php';
 admin_enforce_mapped_permission('view');
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/customer_directory.php';
-require_once __DIR__ . '/../../helpers/cif_birthday_whatsapp.php';
 
 $userId = (int) $_SESSION['user_id'];
 $canViewBirth = vs_admin_can_access_route($userId, 'cif/clients.php', 'view');
@@ -45,7 +44,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $allowed = match ($action) {
         'custom_msg', 'bulk_send', 'bulk_next' => $canMessage,
         'delete' => $canDelete,
-        'save', 'birthday_opt_in' => $canEdit,
+        'save' => $canEdit,
         default => false,
     };
     if (!$allowed || $csrf === '' || !hash_equals($csrf, customerDirectoryText($_POST, 'csrf_token'))) {
@@ -84,15 +83,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     throw new DomainException('Only customers added here without linked records can be deleted.');
                 }
                 $notice = 'Customer deleted.';
-            } elseif ($action === 'birthday_opt_in') {
-                $profile = loadCustomerDirectory($pdo)[customerDirectoryText($_POST, 'profile_key')] ?? [];
-                $phone = $profile['whatsapp_number'] ?? '';
-                $choice = customerDirectoryText($_POST, 'birthday_opt_in');
-                if ($phone === '' || $phone !== customerDirectoryText($_POST, 'birthday_phone') || !in_array($choice, ['0', '1'], true)) {
-                    throw new DomainException('The customer or mobile number changed. Refresh and try again.');
-                }
-                setCifBirthdayOptIn($pdo, $phone, $choice === '1');
-                $notice = $choice === '1' ? 'Birthday WhatsApp opt-in recorded.' : 'Birthday WhatsApp opt-in removed.';
             } elseif ($isMessage) {
                 if ($action === 'bulk_next') {
                     $job = &$_SESSION['customer_directory_message_job'];
@@ -193,7 +183,6 @@ $perPage = 15;
 $totalPages = max(1, (int) ceil(count($matching) / $perPage));
 $page = min($totalPages, $page);
 $customers = array_slice($matching, ($page - 1) * $perPage, $perPage);
-$optIns = $canViewBirth ? getCifBirthdayOptIns($pdo) : [];
 $returnUrl = $directoryUrl(['page' => $page > 1 ? $page : null]);
 if (($_GET['fragment'] ?? '') === '1') {
     require __DIR__ . '/customer-directory-results.php';
