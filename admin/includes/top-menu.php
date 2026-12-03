@@ -464,6 +464,10 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
 
 // Keep permission entries separate from the displayed navigation.
 $navigationMenu = $menu;
+if (isset($navigationMenu['Reception']['submenu']['Clients'])) {
+    $navigationMenu['Reception']['submenu']['Customer Database'] = $baseUrl . '/admin/crm/customerdatabase.php';
+    unset($navigationMenu['Reception']['submenu']['Clients']);
+}
 unset(
     $navigationMenu['Reception']['submenu']['Closed Visitors Log'],
     $navigationMenu['Reception']['submenu']['Closed Vastu Visits']

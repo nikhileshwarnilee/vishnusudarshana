@@ -100,8 +100,10 @@ function customerDirectoryRows(PDO $pdo, array $sources): Generator
                 $form = (array) json_decode((string) ($row['form_data'] ?? ''), true);
                 $details = (array) json_decode((string) ($row['customer_details'] ?? ''), true);
                 $form = array_replace($form, array_filter($details, static fn ($value) => is_string($value) && trim($value) !== ''));
-                $row['name'] = customerDirectoryText($row, 'name') ?: customerDirectoryText($form, 'full_name');
-                $row['mobile'] = customerDirectoryText($row, 'mobile') ?: customerDirectoryText($form, 'mobile');
+                $name = customerDirectoryText($row, 'name');
+                $mobile = customerDirectoryText($row, 'mobile');
+                $row['name'] = in_array(strtolower($name), ['', 'n/a'], true) ? customerDirectoryText($form, 'full_name') : $name;
+                $row['mobile'] = in_array(strtolower($mobile), ['', 'n/a'], true) ? customerDirectoryText($form, 'mobile') : $mobile;
                 $row['address'] = customerDirectoryText($row, 'address') ?: customerDirectoryText($form, 'city');
                 if (preg_match('/^\+?[\d\s().-]+$/D', $row['mobile'])) {
                     $row['mobile'] = vs_format_mobile_from_form_data($row['mobile'], $form);
@@ -138,6 +140,11 @@ function customerDirectoryProfiles(iterable $records): array
     $parents = [];
     $identities = [];
     foreach ($records as $record) {
+        foreach (['name', 'mobile'] as $field) {
+            if (strtolower($record[$field]) === 'n/a') {
+                $record[$field] = '';
+            }
+        }
         if ($record['name'] === '' && $record['mobile'] === '') {
             continue;
         }

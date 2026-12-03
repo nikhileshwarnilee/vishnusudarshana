@@ -1,0 +1,50 @@
+body { margin:0; background:#f7f7fa; color:#29262a; font-family:"Segoe UI",Arial,sans-serif; }
+.directory, .directory * { box-sizing:border-box; }
+.directory { --accent:#800000; --line:#eedcde; --surface:#fff; max-width:1480px; margin:0 auto; padding:24px clamp(12px,3vw,28px) 48px; }
+.directory [hidden] { display:none !important; }
+.directory h1, .directory h2 { color:var(--accent); margin:0; }
+.directory h1 { font-size:clamp(1.55rem,3vw,2rem); }
+.directory-header, .directory-toolbar, .directory-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.directory-header { justify-content:space-between; margin-bottom:14px; }
+.directory-button { display:inline-flex; justify-content:center; align-items:center; padding:7px 11px; min-height:38px; background:#fff; color:var(--accent); border:1px solid #dcb9bd; border-radius:6px; font:inherit; font-size:.88rem; font-weight:650; text-decoration:none; cursor:pointer; }
+.directory-button:hover, .directory-button[aria-current] { background:#f9eaea; }
+.directory-button.primary { background:var(--accent); color:#fff; }
+.directory-button.small { min-height:34px; padding:5px 8px; }
+.directory-button.danger { color:#a22626; }
+.directory-button:disabled { opacity:.65; cursor:wait; }
+.directory-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:10px; margin-bottom:12px; }
+.directory-total { display:grid; gap:3px; padding:12px 15px; background:#fff; border:1px solid var(--line); border-radius:9px; color:#514546; text-decoration:none; }
+.directory-total strong { font-size:1.45rem; color:var(--accent); }
+.directory-total:hover, .directory-total[aria-current] { border-color:#ad6868; background:#fffafa; }
+.directory-panel { border:1px solid var(--line); border-radius:9px; background:var(--surface); margin-bottom:12px; }
+.directory-panel summary { padding:12px 14px; cursor:pointer; font-weight:650; color:var(--accent); }
+.directory-sources p { margin:0; padding:0 14px 12px; }
+.directory-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; padding:4px 14px 14px; }
+.directory-fields .directory-actions { grid-column:1 / -1; }
+.directory-toolbar { padding:12px 14px; }
+.directory-toolbar input[type="search"] { width:min(100%,360px); }
+.directory label { color:#514546; font-size:.9rem; font-weight:650; }
+.directory input:not([type="hidden"]), .directory textarea { min-width:0; min-height:40px; padding:7px 9px; border:1px solid #dcb9bd; border-radius:6px; font:inherit; font-size:16px; }
+.directory-fields input:not([type="hidden"]), .directory textarea { display:block; width:100%; margin-top:4px; }
+.directory-table-wrap { overflow-x:auto; }
+.directory-table { width:100%; border-collapse:collapse; font-size:.9rem; }
+.directory-table th, .directory-table td { padding:9px 10px; text-align:left; vertical-align:top; border-top:1px solid var(--line); }
+.directory-table th { background:#f9efef; color:var(--accent); }
+.directory-table td { overflow-wrap:anywhere; }
+.directory-table td small { display:block; margin-top:3px; }
+.directory-table td > a { color:#174d83; }
+.directory-table .directory-empty { text-align:center; padding:24px 12px; }
+.directory-inline { margin:3px 0 0; }
+.directory-actions .directory-inline { margin:0; }
+.directory-pagination { display:flex; justify-content:center; align-items:center; gap:5px; padding:12px; }
+.directory-feedback { padding:10px 12px; margin-bottom:12px; border-radius:6px; background:#fff5eb; }
+#directoryMessageDialog { width:min(490px,calc(100% - 24px)); color:#29262a; border:1px solid var(--line); border-radius:10px; padding:18px; }
+#directoryMessageDialog::backdrop { background:#271c21a0; }
+#directoryMessageDialog .directory-actions { margin-top:12px; }
+.directory :is(a,button,input,textarea,summary):focus-visible { outline:2px solid #ad4545; outline-offset:2px; }
+@media (max-width:700px) {
+    .directory-table { min-width:600px; }
+    .directory-toolbar label { flex:0 0 100%; }
+    .directory-toolbar input[type="search"] { flex:1 1 180px; }
+    .directory-button.small { min-height:38px; }
+}

@@ -20,11 +20,12 @@ if ($send && (!getTemplateName($template) || WHATSAPP_TEST_MODE)) {
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../helpers/cif_birthday_whatsapp.php';
+require_once __DIR__ . '/../helpers/customer_directory.php';
 
 try {
     $today = cifBirthdayToday();
     $date = $today->format('Y-m-d');
-    $clients = cifClientsWithBirthday(getCifClientProfiles($pdo), $today);
+    $clients = cifClientsWithBirthday(loadCustomerDirectory($pdo), $today);
     $optIns = getCifBirthdayOptIns($pdo);
     $recipients = [];
     foreach ($clients as $client) {

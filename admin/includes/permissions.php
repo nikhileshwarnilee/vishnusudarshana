@@ -181,7 +181,7 @@ if (!function_exists('vs_admin_permission_map')) {
             'schedule/ajax_schedule.php' => ['pairs' => [['Schedule', 'Manage Schedule']]],
 
             // Customer Database now lives under Reception; keep CRM fallback for older permission rows.
-            'crm/customerdatabase.php' => ['pairs' => [['Reception', 'Customer Database'], ['CRM', 'Customer Database']]],
+            'crm/customerdatabase.php' => ['pairs' => [['Reception', 'Customer Database'], ['CRM', 'Customer Database'], ['Reception', 'Clients'], ['CIF', 'Clients']]],
 
             // Site Management
             'website/blogs-management.php' => ['pairs' => [['Site Mgt', 'Blogs Management']]],

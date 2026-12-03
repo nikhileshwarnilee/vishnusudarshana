@@ -1405,15 +1405,14 @@ if (!function_exists('vs_dashboard_build')) {
                 'empty_text' => 'No recent CRM activity found.',
                 'actions' => array_values(array_filter([
                     $canCifHome ? ['label' => 'CIF Panel', 'href' => vs_dashboard_route($baseUrl, 'cif/index.php')] : null,
-                    $canCifClients ? ['label' => 'Clients', 'href' => vs_dashboard_route($baseUrl, 'cif/clients.php')] : null,
-                    $canCrmDb ? ['label' => 'Customer Database', 'href' => vs_dashboard_route($baseUrl, 'crm/customerdatabase.php')] : null,
+                    ($canCrmDb || $canCifClients) ? ['label' => 'Customer Database', 'href' => vs_dashboard_route($baseUrl, 'crm/customerdatabase.php')] : null,
                 ])),
             ];
 
             if ($canCifHome) {
                 $addQuickLink($quickLinks, 'CIF Panel', vs_dashboard_route($baseUrl, 'cif/index.php'), 'sage', $cifEnquiriesWeek > 0 ? 96 : 52);
             }
-            if ($canCrmDb) {
+            if ($canCrmDb || $canCifClients) {
                 $addQuickLink($quickLinks, 'Customer Database', vs_dashboard_route($baseUrl, 'crm/customerdatabase.php'), 'sky', $serviceSeekersWeek > 0 ? 92 : 50);
             }
         }
