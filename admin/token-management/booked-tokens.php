@@ -17,6 +17,8 @@ if ($isSettingsPost) {
     $csrf = $_POST['csrf_token'] ?? '';
     $enabled = $_POST['reminders_enabled'] ?? '';
     $timeSource = $_POST['reminder_time_source'] ?? '';
+    $startScope = $_POST['reminder_start_scope'] ?? '';
+    $startLimit = filter_var($_POST['reminder_start_limit'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
     if (!is_string($csrf) || !hash_equals($_SESSION['token_reminder_settings_csrf'], $csrf)) {
         http_response_code(403);
@@ -24,9 +26,15 @@ if ($isSettingsPost) {
     } elseif (!in_array($enabled, ['0', '1'], true) || !in_array($timeSource, ['queue', 'printed'], true)) {
         http_response_code(400);
         $settingsMessage = 'Choose a reminder status and time source.';
+    } elseif (!in_array($startScope, ['all', 'limited'], true) || ($enabled === '1' && $startScope === 'limited' && $startLimit === false)) {
+        http_response_code(400);
+        $settingsMessage = 'Choose which token holders to remind. For a limited send, enter a positive whole number.';
     } else {
         try {
-            saveTokenReminderSettings($pdo, $enabled === '1', $timeSource);
+            if ($startLimit === false) {
+                $startLimit = getTokenReminderSettings($pdo)['start_limit'];
+            }
+            saveTokenReminderSettings($pdo, $enabled === '1', $timeSource, $startScope, $startLimit);
             $_SESSION['token_reminder_settings_message'] = 'WhatsApp reminder settings saved.';
             header('Location: booked-tokens.php', true, 303);
             exit;
@@ -41,7 +49,7 @@ try {
     $reminderSettings = getTokenReminderSettings($pdo);
 } catch (PDOException $e) {
     error_log('Unable to load token reminder settings: ' . $e->getMessage());
-    $reminderSettings = ['enabled' => false, 'time_source' => 'queue'];
+    $reminderSettings = ['enabled' => false, 'time_source' => 'queue', 'start_scope' => 'all', 'start_limit' => TOKEN_REMINDER_DEFAULT_LIMIT];
     $settingsMessage = 'Unable to load WhatsApp reminder settings.';
 }
 
@@ -166,6 +174,13 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             border: 1px solid #ddd;
             min-width: 180px;
             background: #fff;
+            font-size: 1em;
+        }
+        .reminder-settings input[type="number"] {
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid #ddd;
+            width: 9em;
             font-size: 1em;
         }
         .booking-table-group {
@@ -349,6 +364,19 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                         <option value="printed" <?= $reminderSettings['time_source'] === 'printed' ? 'selected' : '' ?>>AS PER TOKEN PRINTED TIME</option>
                     </select>
                 </div>
+                <div id="reminderScopeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
+                    <label for="reminderStartScope">Send Reminder recipients</label>
+                    <select id="reminderStartScope" name="reminder_start_scope" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="all" <?= $reminderSettings['start_scope'] === 'all' ? 'selected' : '' ?>>All waiting token holders</option>
+                        <option value="limited" <?= $reminderSettings['start_scope'] === 'limited' ? 'selected' : '' ?>>First few waiting token holders</option>
+                    </select>
+                </div>
+                <div id="reminderLimitSetting" <?= $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? '' : 'hidden' ?>>
+                    <label for="reminderStartLimit">Number of token holders</label>
+                    <input type="number" id="reminderStartLimit" name="reminder_start_limit" min="1" step="1"
+                        value="<?= $reminderSettings['start_limit'] ?>"
+                        <?= $canEditReminders && $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? 'required' : 'disabled' ?>>
+                </div>
                 <?php if ($canEditReminders): ?>
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
                     <button type="submit" class="action-link">Save Reminder Settings</button>
@@ -435,24 +463,13 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 - <?= htmlspecialchars(ucfirst($city)) ?>
             </h3>
             <div class="group-meta">Total Tokens: <?= isset($tokenTotals[$date][$city]) ? $tokenTotals[$date][$city] : '-' ?> | Booked Tokens: <?= count($cityBookings) ?> | Per Token: <?= htmlspecialchars($perTokenLabel) ?></div>
-            <?php if ($date === date('Y-m-d')): ?>
-            <?php
-                // Check if tokens 1-5 are all completed
-                $allCompleted = true;
-                $checkStmt = $pdo->prepare("SELECT COUNT(*) as cnt FROM token_bookings WHERE token_no IN (1,2,3,4,5) AND token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?)) AND (status IS NULL OR LOWER(TRIM(status)) != 'completed')");
-                $checkStmt->execute([$date, $city]);
-                $checkResult = $checkStmt->fetch(PDO::FETCH_ASSOC);
-                if ($checkResult && (int)$checkResult['cnt'] > 0) {
-                    $allCompleted = false;
-                }
-            ?>
-            <?php if ($canEditReminders): ?>
+            <?php if ($date === $today && $canEditReminders): ?>
                 <?php
-                $canSendReminder = $reminderSettings['enabled'] && !$allCompleted;
-                $sendReminderLabel = $reminderSettings['enabled'] ? ($allCompleted ? 'All Completed' : 'Send Reminder') : 'Reminders Off';
+                $hasRecipients = (bool) array_filter($cityBookings, 'isTokenStartReminderRecipient');
+                $canSendReminder = $reminderSettings['enabled'] && $hasRecipients;
+                $sendReminderLabel = $reminderSettings['enabled'] ? ($hasRecipients ? 'Send Reminder' : 'No Waiting Tokens With Mobile Numbers') : 'Reminders Off';
                 ?>
                 <button type="button" class="start-btn" data-date="<?= htmlspecialchars($date) ?>" data-city="<?= htmlspecialchars($city) ?>" <?= $canSendReminder ? '' : 'disabled' ?>><?= $sendReminderLabel ?></button>
-            <?php endif; ?>
             <?php endif; ?>
         </div>
         <div class="table-wrap">
@@ -597,11 +614,25 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         var tokenGroups = document.getElementById('bookedTokenGroups');
         var remindersEnabled = document.getElementById('remindersEnabled');
         var reminderTimeSetting = document.getElementById('reminderTimeSetting');
+        var reminderScopeSetting = document.getElementById('reminderScopeSetting');
+        var reminderScope = document.getElementById('reminderStartScope');
+        var reminderLimitSetting = document.getElementById('reminderLimitSetting');
+        var reminderLimit = document.getElementById('reminderStartLimit');
+        var reminderCsrf = <?= json_encode($_SESSION['token_reminder_settings_csrf'] ?? '') ?>;
         var isRefreshing = false;
+        var sendingReminders = false;
 
-        remindersEnabled.addEventListener('change', function() {
-            reminderTimeSetting.hidden = remindersEnabled.value !== '1';
-        });
+        function updateReminderSettings() {
+            var enabled = remindersEnabled.value === '1';
+            var showLimit = enabled && reminderScope.value === 'limited';
+            reminderTimeSetting.hidden = reminderScopeSetting.hidden = !enabled;
+            reminderLimitSetting.hidden = !showLimit;
+            reminderLimit.disabled = remindersEnabled.disabled || !showLimit;
+            reminderLimit.required = showLimit;
+        }
+
+        remindersEnabled.addEventListener('change', updateReminderSettings);
+        reminderScope.addEventListener('change', updateReminderSettings);
 
         function hasCityOption(city) {
             if (!cityFilterDropdown) return false;
@@ -692,7 +723,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             }
         }
 
-        function postAction(url, body, button, busyText, failureMessage, refreshCity, refreshAfter) {
+        function postAction(url, body, button, busyText, failureMessage, refreshCity) {
             setButtonBusy(button, true, busyText);
             return fetch(url, {
                 method: 'POST',
@@ -708,12 +739,6 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     if (!data.success) {
                         throw new Error(data.message || failureMessage);
                     }
-                    if (refreshAfter === false) {
-                        if (typeof window.VSRefreshTokenWidget === 'function') {
-                            window.VSRefreshTokenWidget();
-                        }
-                        return data;
-                    }
                     return refreshBookedTokens(refreshCity).then(function() {
                         if (typeof window.VSRefreshTokenWidget === 'function') {
                             window.VSRefreshTokenWidget();
@@ -725,6 +750,55 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     alert(err.message || failureMessage);
                     setButtonBusy(button, false);
                 });
+        }
+
+        async function reminderRequest(fields) {
+            fields.csrf_token = reminderCsrf;
+            var response = await fetch('send-token-start-reminder.php', {
+                method: 'POST',
+                headers: {'Accept': 'application/json'},
+                credentials: 'same-origin',
+                body: new URLSearchParams(fields)
+            });
+            var data = await response.json().catch(function() { return null; });
+            if (!response.ok || !data || !data.success) {
+                throw new Error((data && data.message) || 'Unable to send WhatsApp reminders.');
+            }
+            return data;
+        }
+
+        async function sendStartReminders(button) {
+            if (button.disabled || sendingReminders) return;
+            var city = button.dataset.city;
+            var date = button.dataset.date;
+            if (!city || !date) return;
+            sendingReminders = true;
+            setButtonBusy(button, true, 'Checking recipients...');
+            var sent = 0;
+            var failed = 0;
+            var skipped = 0;
+            var started = false;
+            try {
+                var job = await reminderRequest({action: 'prepare', date: date, location: city});
+                var group = job.scope === 'limited' ? 'the first ' + job.total : 'all ' + job.total;
+                if (!confirm('Send WhatsApp reminders to ' + group + ' waiting token holder(s) in ' + city + '? Keep this page open until sending finishes.')) return;
+                started = true;
+                for (var i = 0; i < job.total; i++) {
+                    button.textContent = 'Sending ' + (i + 1) + ' of ' + job.total + '...';
+                    var delivery = await reminderRequest({action: 'send_next', job: job.job, index: i});
+                    if (delivery.outcome === 'sent') sent++;
+                    else if (delivery.outcome === 'skipped') skipped++;
+                    else failed++;
+                }
+                alert('Reminders sent: ' + sent + '. Failed: ' + failed + '. Skipped: ' + skipped + '.');
+                if (failed === 0 && skipped === 0) button.style.display = 'none';
+            } catch (error) {
+                var progress = started ? 'Confirmed sent: ' + sent + '. Failed: ' + failed + '. Skipped: ' + skipped + '. ' : '';
+                alert(progress + error.message);
+            } finally {
+                sendingReminders = false;
+                setButtonBusy(button, false);
+            }
         }
 
         applyCityFilter();
@@ -756,27 +830,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             }
 
             if (button.classList.contains('start-btn')) {
-                if (button.disabled) return;
-
-                var date = button.getAttribute('data-date');
-                var city = button.getAttribute('data-city');
-                if (!date || !city) return;
-                if (!confirm('Send WhatsApp reminders to tokens 1-5?')) return;
-
-                postAction(
-                    'send-token-start-reminder.php',
-                    'date=' + encodeURIComponent(date) + '&location=' + encodeURIComponent(city),
-                    button,
-                    'Sending...',
-                    'Error sending reminders',
-                    cityFilterDropdown ? cityFilterDropdown.value : '',
-                    false
-                ).then(function(data) {
-                    if (data && data.success) {
-                        alert('Reminders sent to ' + data.sent_count + ' token(s)');
-                        button.style.display = 'none';
-                    }
-                });
+                sendStartReminders(button);
                 return;
             }
 

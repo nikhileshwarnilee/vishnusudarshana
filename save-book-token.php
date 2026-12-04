@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/helpers/token_booking_opening.php';
 header('Content-Type: application/json');
 
 function getBookingTimezone(): DateTimeZone
@@ -170,6 +171,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $pdo->beginTransaction();
         try {
+            $slot = findTokenBookingSchedule($pdo, $token_date, $location, true);
+            if (!$slot || (int) $slot['unbooked_tokens'] <= 0) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'No tokens left to book.']);
+                exit;
+            }
+            $opening = tokenBookingOpening($slot, $token_date);
+            if ($opening['not_open']) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'opening' => $opening,
+                    'error' => 'Token booking opens on ' . $opening['display'] . '.']);
+                exit;
+            }
             // Prevent repeat booking with the same mobile number on the same day.
             $duplicateStmt = $pdo->prepare(
                 "SELECT id
@@ -206,8 +220,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$location, $name, $mobile, $token_date, $service_time, $nextTokenNo]);
 
             // Decrement unbooked_tokens
-            $update = $pdo->prepare("UPDATE token_management SET unbooked_tokens = unbooked_tokens - 1 WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?)) AND unbooked_tokens > 0");
-            $update->execute([$token_date, $location]);
+            $update = $pdo->prepare("UPDATE token_management SET unbooked_tokens = unbooked_tokens - 1 WHERE id = ? AND unbooked_tokens > 0");
+            $update->execute([$slot['id']]);
             if ($update->rowCount() === 0) {
                 $pdo->rollBack();
                 echo json_encode(['success' => false, 'error' => 'No tokens left to book.']);

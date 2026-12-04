@@ -352,6 +352,7 @@ const fullDateFormatter = new Intl.DateTimeFormat('en-IN', { weekday: 'short', d
 
 let monthAvailability = {};
 let selectedDate = '';
+let bookingOpeningTimer;
 
 function pad2(value) {
     return String(value).padStart(2, '0');
@@ -430,6 +431,7 @@ function renderSameDayClosedMessage(cutoffDisplay, remaining, total) {
 }
 
 function clearSelectedDate(keepMessage = false) {
+    clearTimeout(bookingOpeningTimer);
     selectedDate = '';
     if (selectedTokenDateInput) {
         selectedTokenDateInput.value = '';
@@ -563,7 +565,19 @@ async function loadCalendarAvailability() {
     }
 }
 
+function showBookingOpening(opening, date, location) {
+    tokenInfo.textContent = 'Token booking opens on ' + opening.display + '.';
+    setBookingFieldsEnabled(false);
+    setSubmitButtonEnabled(false);
+    clearTimeout(bookingOpeningTimer);
+    const wait = Math.max(1000, (opening.opens_at - opening.server_time) * 1000);
+    bookingOpeningTimer = setTimeout(() => {
+        if (selectedTokenDateInput.value === date && locationSelect.value === location) updateTokenInfoForDate(date);
+    }, Math.min(wait, 30000));
+}
+
 async function updateTokenInfoForDate(date) {
+    clearTimeout(bookingOpeningTimer);
     if (!date) {
         clearSelectedDate();
         return;
@@ -581,6 +595,7 @@ async function updateTokenInfoForDate(date) {
             { cache: 'no-store' }
         );
         const data = await response.json();
+        if (selectedTokenDateInput.value !== date || locationSelect.value !== location) return;
 
         if (!(data.success && data.data)) {
             tokenInfo.textContent = 'No tokens available/released for this date and city.';
@@ -597,6 +612,11 @@ async function updateTokenInfoForDate(date) {
 
         if (sameDayClosed && isSelectedDateToday(date)) {
             renderSameDayClosedMessage(cutoffDisplay, remaining, total);
+            return;
+        }
+
+        if (data.opening?.not_open) {
+            showBookingOpening(data.opening, date, location);
             return;
         }
 
@@ -718,6 +738,12 @@ form.addEventListener('submit', function (e) {
                 return;
             }
 
+            if (data.opening?.not_open) {
+                loader.style.display = 'none';
+                showBookingOpening(data.opening, date, location);
+                return;
+            }
+
             if (total <= 0 || remaining <= 0) {
                 loader.style.display = 'none';
                 tokenInfo.textContent = 'Tokens are not available for this date. Please pick another green date.';
@@ -778,6 +804,11 @@ form.addEventListener('submit', function (e) {
                         if (typeof window.alert === 'function') {
                             window.alert(duplicateMessage);
                         }
+                        return;
+                    }
+
+                    if (saveData.opening?.not_open) {
+                        showBookingOpening(saveData.opening, date, location);
                         return;
                     }
 

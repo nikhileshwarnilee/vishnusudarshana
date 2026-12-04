@@ -65,6 +65,10 @@ include '../includes/top-menu.php';
         <label class="form-label">To Time:
             <input type="time" name="to_time" class="form-input" required>
         </label>
+        <label class="form-label">Booking starts at (IST)
+            <input type="time" name="booking_start_time" class="form-input" aria-describedby="bookingStartHelp">
+            <small id="bookingStartHelp">Leave blank to allow booking as soon as tokens are released.</small>
+        </label>
         <label class="form-label">Total Number of Tokens:
             <input type="number" name="total_tokens" class="form-input" min="0" required>
         </label>
@@ -640,6 +644,7 @@ include '../includes/top-menu.php';
                 html += '<th>Date</th>';
                 html += '<th>From Time</th>';
                 html += '<th>To Time</th>';
+                html += '<th>Booking Opens (IST)</th>';
                 html += '<th>Tokens</th>';
                 html += '<th>Remaining Tokens</th>';
                 html += '<th>Appointment Time</th>';
@@ -653,6 +658,8 @@ include '../includes/top-menu.php';
                     html += '<td>'+t.token_date+'</td>';
                     html += '<td>'+t.from_time+'</td>';
                     html += '<td>'+t.to_time+'</td>';
+                    const bookingStart = /^\d{2}:\d{2}(?::\d{2})?$/.test(t.booking_start_time || '') ? t.booking_start_time.slice(0, 5) : '';
+                    html += '<td>' + (bookingStart || 'On release') + '</td>';
                     html += '<td>'+t.total_tokens+'</td>';
                     html += '<td>'+t.unbooked_tokens+'</td>';
                     // Appointment Time column (calculated per token)
@@ -737,6 +744,7 @@ include '../includes/top-menu.php';
                     dateInput.value = token.token_date;
                     document.querySelector('input[name="from_time"]').value = token.from_time;
                     document.querySelector('input[name="to_time"]').value = token.to_time;
+                    document.querySelector('input[name="booking_start_time"]').value = (token.booking_start_time || '').slice(0, 5);
                     document.querySelector('input[name="total_tokens"]').value = token.total_tokens;
                     locationSelect.value = token.location;
                     // Prefill notes field and make editable

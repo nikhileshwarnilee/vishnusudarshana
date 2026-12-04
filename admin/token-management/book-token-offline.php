@@ -84,6 +84,7 @@ const locationSelect = document.querySelector('select[name="location"]');
 const tokenInfo = document.getElementById('tokenInfo');
 const serviceTimeInput = document.querySelector('input[name="service_time"]');
 const form = document.getElementById('bookTokenForm');
+let bookingOpeningTimer;
 
 // Prevent selecting past dates and set default to today
 const today = new Date();
@@ -110,7 +111,17 @@ function formatTime12hr(timeStr) {
     return `${hour}:${min} ${ampm}`;
 }
 
+function showBookingOpening(opening) {
+    tokenInfo.textContent = 'Token booking opens on ' + opening.display + '.';
+    serviceTimeInput.value = '';
+    form.querySelector('button[type="submit"]').disabled = true;
+    clearTimeout(bookingOpeningTimer);
+    const wait = Math.max(1000, (opening.opens_at - opening.server_time) * 1000);
+    bookingOpeningTimer = setTimeout(updateTokenInfo, Math.min(wait, 30000));
+}
+
 function updateTokenInfo() {
+    clearTimeout(bookingOpeningTimer);
     const date = dateInput.value;
     const location = locationSelect.value;
     if (!date) {
@@ -121,7 +132,12 @@ function updateTokenInfo() {
     fetch(`book-token-availability.php?date=${encodeURIComponent(date)}&location=${encodeURIComponent(location)}`)
         .then(res => res.json())
         .then(data => {
+            if (dateInput.value !== date || locationSelect.value !== location) return;
             if (data.success && data.data) {
+                if (data.opening?.not_open) {
+                    showBookingOpening(data.opening);
+                    return;
+                }
                 const t = data.data;
                 const remaining = parseInt(t.unbooked_tokens, 10);
                 const from12 = formatTime12hr(t.from_time);
@@ -171,6 +187,11 @@ form.addEventListener('submit', function(e) {
         .then(res => res.json())
         .then(data => {
             if (data.success && data.data) {
+                if (data.opening?.not_open) {
+                    loader.style.display = 'none';
+                    showBookingOpening(data.opening);
+                    return;
+                }
                 const t = data.data;
                 const now = new Date();
                 if (now.toISOString().slice(0,10) === date) {
@@ -199,6 +220,8 @@ form.addEventListener('submit', function(e) {
                         dateInput.value = todayStr;
                         updateTokenInfo();
                         serviceTimeInput.value = '';
+                    } else if (data.opening?.not_open) {
+                        showBookingOpening(data.opening);
                     } else {
                         tokenInfo.textContent = data.error || 'Failed to book token.';
                     }

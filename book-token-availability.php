@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/helpers/token_booking_opening.php';
 header('Content-Type: application/json');
+header('Cache-Control: no-store');
 
 function getBookingTimezone(): DateTimeZone
 {
@@ -102,9 +104,12 @@ function formatCutoffTimeDisplay(string $cutoffTime): string
 }
 
 try {
-    $date = $_GET['date'] ?? '';
-    $location = $_GET['location'] ?? '';
+    $date = is_string($_GET['date'] ?? null) ? trim($_GET['date']) : '';
+    $location = is_string($_GET['location'] ?? null) ? trim($_GET['location']) : '';
     $allowOfflineTokenAvailability = isset($_GET['offline_token']) && (string) $_GET['offline_token'] === '1';
+    if ($date === '' && $allowOfflineTokenAvailability) {
+        $date = (new DateTimeImmutable('now', getBookingTimezone()))->format('Y-m-d');
+    }
     $sameDayCutoffTime = getSameDayOnlineBookingCutoffTime($pdo);
     $sameDayClosed = isSameDayOnlineBookingClosed($date, $sameDayCutoffTime);
     $sameDayCutoffDisplay = formatCutoffTimeDisplay($sameDayCutoffTime);
@@ -136,24 +141,13 @@ try {
         exit;
     }
 
-    $stmt = $pdo->prepare(
-        'SELECT token_date, from_time, to_time, unbooked_tokens, total_tokens, notes
-         FROM token_management
-         WHERE (
-             DATE(token_date) = ?
-             OR token_date = ?
-             OR STR_TO_DATE(token_date, "%d-%m-%Y") = ?
-         )
-         AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-         LIMIT 1'
-    );
-    $stmt->execute([$date, $date, $date, trim($location)]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $row = findTokenBookingSchedule($pdo, $date, $location);
 
     if ($row) {
         echo json_encode([
             'success' => true,
-            'data' => $row,
+            'data' => array_intersect_key($row, array_flip(['token_date', 'from_time', 'to_time', 'unbooked_tokens', 'total_tokens', 'notes'])),
+            'opening' => tokenBookingOpening($row, $date),
             'online_token_booking_enabled' => true,
             'offline_token_availability' => $allowOfflineTokenAvailability,
             'same_day_online_closed' => $sameDayClosed,

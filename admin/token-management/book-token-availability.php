@@ -2,7 +2,9 @@
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
 admin_enforce_mapped_permission('auto');
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../helpers/token_booking_opening.php';
 header('Content-Type: application/json');
+header('Cache-Control: no-store');
 
 try {
     $date = $_GET['date'] ?? '';
@@ -13,22 +15,13 @@ try {
         exit;
     }
 
-    $stmt = $pdo->prepare(
-        'SELECT token_date, from_time, to_time, unbooked_tokens
-         FROM token_management
-         WHERE (
-             DATE(token_date) = ?
-             OR token_date = ?
-             OR STR_TO_DATE(token_date, "%d-%m-%Y") = ?
-         )
-         AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-         LIMIT 1'
-    );
-    $stmt->execute([$date, $date, $date, trim($location)]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $row = findTokenBookingSchedule($pdo, $date, $location);
 
     if ($row) {
-        echo json_encode(['success' => true, 'data' => $row]);
+        echo json_encode(['success' => true,
+            'data' => array_intersect_key($row, array_flip(['token_date', 'from_time', 'to_time', 'unbooked_tokens'])),
+            'opening' => tokenBookingOpening($row, $date),
+        ]);
         exit;
     }
 

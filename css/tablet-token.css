@@ -340,10 +340,38 @@ body {
 
 .entry-section {
     width: min(700px, 100%);
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
     display: flex;
     flex-direction: column;
     gap: clamp(8px, 0.85vw, 12px);
 }
+
+.booking-opening-notice {
+    width: min(700px, 100%);
+    padding: clamp(18px, 3vw, 34px);
+    border: 1px solid #e0bc62;
+    border-radius: 16px;
+    background: #fff6dc;
+    color: var(--maroon);
+    text-align: center;
+}
+
+.booking-opening-notice h2 {
+    margin: 0;
+    font-size: clamp(1.15rem, 2.5vw, 1.85rem);
+}
+
+.booking-opening-countdown {
+    margin: 12px 0 0;
+    font-size: clamp(1.2rem, 3vw, 2.3rem);
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+}
+
+.booking-opening-countdown:empty { display: none; }
 
 .tokens-full-notice {
     width: min(700px, 100%);

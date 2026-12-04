@@ -64,9 +64,9 @@ $receiptLocationLabel = $locationLabel;
 
         <section class="kiosk-panel interaction-panel" aria-label="&#x91F;&#x94B;&#x915;&#x928; &#x907;&#x928;&#x92A;&#x941;&#x91F; &#x935;&#x93F;&#x92D;&#x93E;&#x917;">
             <div class="interaction-shell">
-                <h2 class="interaction-title">&#x92E;&#x94B;&#x92C;&#x93E;&#x908;&#x932; &#x928;&#x902;&#x92C;&#x930; &#x91F;&#x93E;&#x915;&#x93E;</h2>
+                <h2 class="interaction-title hidden">&#x92E;&#x94B;&#x92C;&#x93E;&#x908;&#x932; &#x928;&#x902;&#x92C;&#x930; &#x91F;&#x93E;&#x915;&#x93E;</h2>
 
-                <div id="entrySection" class="entry-section">
+                <fieldset id="entrySection" class="entry-section hidden" disabled>
                     <input
                         id="phoneDisplay"
                         class="phone-display"
@@ -95,6 +95,11 @@ $receiptLocationLabel = $locationLabel;
                     </div>
 
                     <button id="getTokenButton" class="token-button" type="button" disabled>&#x91F;&#x94B;&#x915;&#x928; &#x918;&#x94D;&#x92F;&#x93E;</button>
+                </fieldset>
+
+                <div id="bookingOpeningNotice" class="booking-opening-notice" lang="mr">
+                    <h2 id="bookingOpeningMessage" role="status">टोकनची उपलब्धता तपासत आहोत…</h2>
+                    <p id="bookingOpeningCountdown" class="booking-opening-countdown" role="timer"></p>
                 </div>
 
                 <div id="tokensFullNotice" class="tokens-full-notice hidden" aria-live="polite">

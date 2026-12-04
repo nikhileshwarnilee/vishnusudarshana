@@ -1,138 +1,127 @@
 <?php
-require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
+require_once __DIR__ . '/../includes/permissions.php';
+admin_enforce_mapped_permission('edit');
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/token_reminders.php';
-header('Content-Type: application/json');
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $date = $_POST['date'] ?? '';
-    $location = $_POST['location'] ?? '';
-    
-    if (!$date || !$location) {
-        echo json_encode(['success' => false, 'message' => 'Missing date or location']);
-        exit;
-    }
-    
-    // Debug: log the location received
-    error_log('send-token-start-reminder: Date=' . $date . ', Location=' . $location . ' (trimmed: ' . strtolower(trim($location)) . ')');
-    
-    // Only allow for today's date
-    $today = date('Y-m-d');
-    if ($date !== $today) {
-        echo json_encode(['success' => false, 'message' => 'Can only send reminders for today']);
-        exit;
-    }
-
-    try {
-        $reminderSettings = getTokenReminderSettings($pdo);
-    } catch (PDOException $e) {
-        error_log('Unable to load token reminder settings: ' . $e->getMessage());
-        echo json_encode(['success' => false, 'message' => 'Unable to load WhatsApp reminder settings.']);
-        exit;
-    }
-    if (!$reminderSettings['enabled']) {
-        echo json_encode(['success' => false, 'message' => 'WhatsApp reminders are off.']);
-        exit;
-    }
-    
-    // Get slot info
-    $slotStmt = $pdo->prepare("SELECT from_time, to_time, total_tokens FROM token_management WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?))");
-    $slotStmt->execute([$date, $location]);
-    $slot = $slotStmt->fetch(PDO::FETCH_ASSOC);
-    
-    if (!$slot) {
-        echo json_encode(['success' => false, 'message' => 'Slot not found']);
-        exit;
-    }
-    
-    if (getTokenSlotDurationMinutes($slot) <= 0) {
-        echo json_encode(['success' => false, 'message' => 'Invalid slot time calculation']);
-        exit;
-    }
-    
-    // Get tokens 1-5 for this date and location
-    $tokensStmt = $pdo->prepare("SELECT id, token_no, name, mobile FROM token_bookings WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?)) AND token_no IN (1, 2, 3, 4, 5) ORDER BY token_no ASC");
-    $tokensStmt->execute([$date, $location]);
-    $tokens = $tokensStmt->fetchAll(PDO::FETCH_ASSOC);
-    
-    error_log('send-token-start-reminder: Found ' . count($tokens) . ' tokens for date ' . $date . ' and location ' . $location);
-    
-    if (empty($tokens)) {
-        error_log('send-token-start-reminder: No tokens 1-5 found for date ' . $date . ' and location ' . $location);
-        echo json_encode(['success' => false, 'message' => 'No tokens 1-5 found']);
-        exit;
-    }
-    
-    // Format date
-    $dateObj = DateTime::createFromFormat('Y-m-d', $date);
-    $formattedDate = $dateObj ? $dateObj->format('d-M-Y') : $date;
-    
-    // Get current token being served (last completed or current)
-    $currentTokenStmt = $pdo->prepare("SELECT MAX(token_no) as current_token FROM token_bookings WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?)) AND status = 'completed'");
-    $currentTokenStmt->execute([$date, $location]);
-    $currentTokenResult = $currentTokenStmt->fetch(PDO::FETCH_ASSOC);
-    $currentToken = $currentTokenResult['current_token'] ?? 0;
-    
-    // Send messages to tokens 1-5
-    $sentCount = 0;
-    $failedCount = 0;
-    $failedTokens = [];
-    require_once __DIR__ . '/../../helpers/send_whatsapp.php';
-    
-    foreach ($tokens as $t) {
-        $tokenNo = (int)$t['token_no'];
-
-        if ($t['mobile']) {
-            try {
-                $timeSlot = calculateTokenReminderSlot($pdo, $date, $location, $tokenNo, $slot, $reminderSettings['time_source']);
-                $dateTimeSlot = $formattedDate . ' | ' . $timeSlot;
-
-                // Use location-specific template
-                $template = 'token_update_marathi'; // Default for Solapur
-                if (strtolower(trim($location)) === 'hyderabad') {
-                    $template = 'token_update_telugu';
-                }
-                
-                error_log('Token ' . $tokenNo . ': Sending via template=' . $template . ' to ' . $t['mobile']);
-                
-                $result = sendWhatsAppMessage(
-                    $t['mobile'],
-                    $template,
-                    [
-                        'name' => $t['name'],
-                        'token_no' => $tokenNo,
-                        'revised_slot' => $dateTimeSlot,
-                        'current_token' => $currentToken
-                    ]
-                );
-                
-                if ($result['success']) {
-                    $sentCount++;
-                    error_log('Token ' . $tokenNo . ': SUCCESS');
-                } else {
-                    $failedCount++;
-                    $failedTokens[] = $tokenNo;
-                    error_log('Token ' . $tokenNo . ': FAILED - ' . $result['message']);
-                }
-            } catch (Throwable $e) {
-                $failedCount++;
-                $failedTokens[] = $tokenNo;
-                error_log('Token ' . $tokenNo . ': Exception - ' . $e->getMessage());
-            }
-        }
-    }
-    
-    echo json_encode([
-        'success' => $sentCount > 0,
-        'message' => 'Reminders sent to ' . $sentCount . ' token(s)' . ($failedCount > 0 ? ', Failed: ' . $failedCount : ''),
-        'sent_count' => $sentCount,
-        'failed_count' => $failedCount,
-        'failed_tokens' => $failedTokens
-    ]);
+header('Content-Type: application/json; charset=UTF-8');
+$respond = static function (array $data, int $status = 200): void {
+    http_response_code($status);
+    echo json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
+};
+
+$action = $_POST['action'] ?? '';
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !in_array($action, ['prepare', 'send_next'], true)) {
+    $respond(['success' => false, 'message' => 'Invalid reminder request.'], 400);
+}
+$csrf = $_POST['csrf_token'] ?? null;
+if (!is_string($csrf) || empty($_SESSION['token_reminder_settings_csrf'])
+    || !hash_equals($_SESSION['token_reminder_settings_csrf'], $csrf)) {
+    $respond(['success' => false, 'message' => 'Refresh Booked Tokens and try again.'], 403);
 }
 
-echo json_encode(['success' => false, 'message' => 'Invalid request']);
-exit;
+try {
+    $settings = getTokenReminderSettings($pdo);
+    if (!$settings['enabled']) {
+        $respond(['success' => false, 'message' => 'WhatsApp reminders are off.'], 409);
+    }
+    $today = date('Y-m-d');
 
+    if ($action === 'prepare') {
+        $date = $_POST['date'] ?? '';
+        $location = is_string($_POST['location'] ?? null) ? trim($_POST['location']) : '';
+        if ($date !== $today || $location === '') {
+            $respond(['success' => false, 'message' => 'Choose a location in Booked Tokens for today.'], 422);
+        }
+
+        $slotStmt = $pdo->prepare('SELECT from_time, to_time, total_tokens FROM token_management
+            WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(?) LIMIT 1');
+        $slotStmt->execute([$date, $location]);
+        $slot = $slotStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        if (getTokenSlotDurationMinutes($slot) <= 0) {
+            $respond(['success' => false, 'message' => 'There is no valid time slot for this location today.'], 422);
+        }
+
+        $stmt = $pdo->prepare('SELECT id, token_no, mobile, status FROM token_bookings
+            WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(?)');
+        $stmt->execute([$date, $location]);
+        $bookings = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $recipients = tokenStartReminderRecipients($bookings, $settings);
+        if (!$recipients) {
+            $respond(['success' => false, 'message' => 'No waiting token holders with mobile numbers for this location.'], 422);
+        }
+
+        $currentToken = 0;
+        foreach ($bookings as $booking) {
+            if (strtolower(trim((string) ($booking['status'] ?? ''))) === 'completed') {
+                $currentToken = max($currentToken, (int) $booking['token_no']);
+            }
+        }
+
+        $jobId = bin2hex(random_bytes(16));
+        $_SESSION['token_start_reminder_job'] = [
+            'id' => $jobId,
+            'date' => $date,
+            'location' => $location,
+            'booking_ids' => array_column($recipients, 'id'),
+            'next' => 0,
+            'slot' => $slot,
+            'time_source' => $settings['time_source'],
+            'base_minutes' => (int) date('G') * 60 + (int) date('i'),
+            'current_token' => $currentToken,
+        ];
+        $respond(['success' => true, 'job' => $jobId, 'total' => count($recipients), 'scope' => $settings['start_scope']]);
+    }
+
+    $job = $_SESSION['token_start_reminder_job'] ?? [];
+    $jobId = $_POST['job'] ?? null;
+    $index = filter_var($_POST['index'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+    if (!is_string($jobId) || !isset($job['id']) || !hash_equals($job['id'], $jobId)
+        || $job['date'] !== $today || $job['next'] !== $index || !isset($job['booking_ids'][$index])) {
+        $respond(['success' => false, 'message' => 'This reminder send is no longer active.'], 409);
+    }
+
+    $bookingId = $job['booking_ids'][$index];
+    if ($index + 1 === count($job['booking_ids'])) {
+        unset($_SESSION['token_start_reminder_job']);
+    } else {
+        $_SESSION['token_start_reminder_job']['next']++;
+    }
+    session_write_close();
+
+    $stmt = $pdo->prepare('SELECT token_no, name, mobile, status FROM token_bookings
+        WHERE id = ? AND token_date = ? AND LOWER(TRIM(location)) = LOWER(?)');
+    $stmt->execute([$bookingId, $job['date'], $job['location']]);
+    $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$booking || !isTokenStartReminderRecipient($booking)) {
+        $respond(['success' => true, 'outcome' => 'skipped']);
+    }
+
+    $tokenNo = (int) $booking['token_no'];
+    $timeSlot = calculateTokenReminderSlot($pdo, $job['date'], $job['location'], $tokenNo, $job['slot'], $job['time_source'], $job['base_minutes']);
+    $formattedDate = (new DateTimeImmutable($job['date']))->format('d-M-Y');
+    $template = strtolower($job['location']) === 'hyderabad' ? 'token_update_telugu' : 'token_update_marathi';
+
+    require_once __DIR__ . '/../../helpers/send_whatsapp.php';
+    try {
+        $result = sendWhatsAppMessage(
+            $booking['mobile'],
+            $template,
+            [
+                'name' => $booking['name'],
+                'token_no' => $tokenNo,
+                'revised_slot' => $formattedDate . ' | ' . $timeSlot,
+                'current_token' => $job['current_token'],
+            ]
+        );
+        $sent = !empty($result['success']);
+    } catch (Throwable $e) {
+        error_log('Token start reminder delivery failed for booking ' . $bookingId . ': ' . get_class($e));
+        $sent = false;
+    }
+    $respond(['success' => true, 'outcome' => $sent ? 'sent' : 'failed', 'token_no' => $tokenNo]);
+} catch (Throwable $e) {
+    error_log('Token start reminders failed: ' . get_class($e));
+    $respond(['success' => false, 'message' => 'Unable to complete the WhatsApp reminder request.'], 500);
+}

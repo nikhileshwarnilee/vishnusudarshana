@@ -2,6 +2,7 @@
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
 admin_enforce_mapped_permission('auto');
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../helpers/token_booking_opening.php';
 header('Content-Type: application/json');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $location = trim($_POST['location'] ?? '');
@@ -12,6 +13,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($location && $name && $mobile && $token_date) {
         $pdo->beginTransaction();
         try {
+            $slot = findTokenBookingSchedule($pdo, $token_date, $location, true);
+            if (!$slot || (int) $slot['unbooked_tokens'] <= 0) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'No tokens left to book.']);
+                exit;
+            }
+            $opening = tokenBookingOpening($slot, $token_date);
+            if ($opening['not_open']) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'opening' => $opening,
+                    'error' => 'Token booking opens on ' . $opening['display'] . '.']);
+                exit;
+            }
             // Find next token_no for this date/location
             $stmt = $pdo->prepare("SELECT MAX(token_no) AS max_token_no FROM token_bookings WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?))");
             $stmt->execute([$token_date, $location]);
@@ -23,8 +37,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$location, $name, $mobile, $token_date, $service_time, $nextTokenNo]);
 
             // Decrement unbooked_tokens
-            $update = $pdo->prepare("UPDATE token_management SET unbooked_tokens = unbooked_tokens - 1 WHERE token_date = ? AND LOWER(TRIM(location)) = LOWER(TRIM(?)) AND unbooked_tokens > 0");
-            $update->execute([$token_date, $location]);
+            $update = $pdo->prepare("UPDATE token_management SET unbooked_tokens = unbooked_tokens - 1 WHERE id = ? AND unbooked_tokens > 0");
+            $update->execute([$slot['id']]);
             if ($update->rowCount() === 0) {
                 $pdo->rollBack();
                 echo json_encode(['success' => false, 'error' => 'No tokens left to book.']);
@@ -47,7 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['success' => true, 'token_no' => $nextTokenNo, 'wa_status' => $waResult['success']]);
             exit;
         } catch (Throwable $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             echo json_encode(['success' => false, 'error' => 'Booking failed.']);
             exit;
         }

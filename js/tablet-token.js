@@ -55,6 +55,9 @@
     var printingStatus = document.getElementById('printingStatus');
     var statusMessage = document.getElementById('statusMessage');
     var tokensFullNotice = document.getElementById('tokensFullNotice');
+    var bookingOpeningNotice = document.getElementById('bookingOpeningNotice');
+    var bookingOpeningMessage = document.getElementById('bookingOpeningMessage');
+    var bookingOpeningCountdown = document.getElementById('bookingOpeningCountdown');
     var remainingTokensCard = document.getElementById('remainingTokensCard');
     var remainingTokensCount = document.getElementById('remainingTokensCount');
     var remainingTokensMeta = document.getElementById('remainingTokensMeta');
@@ -73,6 +76,10 @@
     var phoneDigits = '';
     var requestInFlight = false;
     var tokensFullForToday = false;
+    var bookingReady = false;
+    var bookingOpeningDeadline = null;
+    var bookingOpeningIntervalId = null;
+    var bookingAvailabilityMessage = 'टोकनची उपलब्धता तपासत आहोत…';
     var cooldownEndsAt = 0;
     var cooldownIntervalId = null;
     var cooldownStorageKey = 'tablet_token_cooldown_until_' + location.replace(/\s+/g, '_');
@@ -304,9 +311,9 @@
         }
 
         var parsedRemaining = Number(remaining);
-        var hasRemaining = Number.isFinite(parsedRemaining) && parsedRemaining >= 0;
+        var hasRemaining = remaining !== null && Number.isFinite(parsedRemaining) && parsedRemaining >= 0;
         var parsedTotal = Number(total);
-        var hasTotal = Number.isFinite(parsedTotal) && parsedTotal >= 0;
+        var hasTotal = total !== null && Number.isFinite(parsedTotal) && parsedTotal >= 0;
 
         remainingTokensCard.classList.remove('remaining-low', 'remaining-full');
 
@@ -339,17 +346,8 @@
         remainingTokensMeta.textContent = '\u0938\u094d\u0925\u093f\u0924\u0940 \u0905\u092a\u0921\u0947\u091f \u0939\u094b\u0924 \u0906\u0939\u0947...';
     }
 
-    function getTodayDateIsoString() {
-        var now = new Date();
-        var year = String(now.getFullYear());
-        var month = String(now.getMonth() + 1).padStart(2, '0');
-        var day = String(now.getDate()).padStart(2, '0');
-        return year + '-' + month + '-' + day;
-    }
-
     async function fetchTodayAvailability() {
-        var date = getTodayDateIsoString();
-        var url = 'book-token-availability.php?offline_token=1&date=' + encodeURIComponent(date) + '&location=' + encodeURIComponent(location);
+        var url = 'book-token-availability.php?offline_token=1&location=' + encodeURIComponent(location);
 
         try {
             var response = await fetch(url, { cache: 'no-store' });
@@ -367,10 +365,9 @@
             }
 
             updateRemainingTokensDisplay(remaining, total);
-            tokensFullForToday = remaining <= 0;
             return {
                 remaining: remaining,
-                total: Number.isFinite(total) ? total : null
+                opening: data.opening
             };
         } catch (error) {
             updateRemainingTokensDisplay(null, null, '\u091f\u094b\u0915\u0928 \u0938\u094d\u0925\u093f\u0924\u0940 \u092e\u093f\u0933\u0924 \u0928\u093e\u0939\u0940. \u0915\u0943\u092a\u092f\u093e \u0925\u094b\u0921\u094d\u092f\u093e \u0935\u0947\u0933\u093e\u0928\u0947 \u092a\u093e\u0939\u093e.');
@@ -405,6 +402,9 @@
 
     function applyTokensFullState() {
         tokensFullForToday = true;
+        bookingReady = false;
+        entrySection.disabled = true;
+        bookingOpeningNotice.classList.add('hidden');
         setPrintLayoutActive(false);
         showPrinterStage(false);
         hideKeypadAndActionButtons();
@@ -417,6 +417,8 @@
 
     function clearTokensFullStateForInput() {
         tokensFullForToday = false;
+        entrySection.disabled = false;
+        bookingOpeningNotice.classList.add('hidden');
         setTokensFullNoticeVisible(false);
         setEntrySectionVisible(true);
         setPhoneDisplayVisible(true);
@@ -425,19 +427,78 @@
         updateGetTokenButton();
     }
 
-    function startAvailabilityRefreshLoop() {
-        function applyAvailabilityState(availability) {
-            if (!availability) {
-                return;
+    function stopBookingOpeningCountdown() {
+        if (bookingOpeningIntervalId !== null) {
+            window.clearInterval(bookingOpeningIntervalId);
+            bookingOpeningIntervalId = null;
+        }
+    }
+
+    function renderBookingOpeningCountdown() {
+        var seconds = Math.max(0, Math.ceil((bookingOpeningDeadline - performance.now()) / 1000));
+        if (seconds === 0) {
+            stopBookingOpeningCountdown();
+            bookingOpeningMessage.textContent = 'टोकनची उपलब्धता तपासत आहोत…';
+            bookingOpeningCountdown.textContent = '';
+            if (typeof window.refreshTabletAvailabilityNow === 'function') {
+                window.refreshTabletAvailabilityNow();
             }
-            if (availability.remaining <= 0 && !isCooldownActive() && !requestInFlight) {
-                applyTokensFullState();
-                return;
-            }
-            if (availability.remaining > 0 && !isCooldownActive() && !requestInFlight && tokensFullForToday) {
-                clearTokensFullStateForInput();
+            return;
+        }
+
+        bookingOpeningCountdown.textContent = [
+            toMarathiDigits(Math.floor(seconds / 3600)) + ' तास',
+            toMarathiDigits(Math.floor(seconds % 3600 / 60)) + ' मिनिटे',
+            toMarathiDigits(seconds % 60) + ' सेकंद'
+        ].join(' ');
+    }
+
+    function renderBookingAvailability() {
+        if (isCooldownActive() || requestInFlight) return;
+        if (tokensFullForToday) {
+            applyTokensFullState();
+        } else if (bookingReady) {
+            clearTokensFullStateForInput();
+        } else {
+            entrySection.disabled = true;
+            hideKeypadAndActionButtons();
+            setEntrySectionVisible(false);
+            setInteractionTitleVisible(false);
+            setTokensFullNoticeVisible(false);
+            bookingOpeningNotice.classList.remove('hidden');
+            if (bookingOpeningDeadline !== null && bookingOpeningDeadline > performance.now()) {
+                bookingOpeningMessage.textContent = 'टोकन वितरण लवकरच सुरू होईल';
+                renderBookingOpeningCountdown();
+            } else {
+                bookingOpeningMessage.textContent = bookingAvailabilityMessage;
+                bookingOpeningCountdown.textContent = '';
             }
         }
+    }
+
+    function applyAvailabilityState(availability) {
+        if (availability) {
+            var opening = availability.opening;
+            tokensFullForToday = availability.remaining <= 0;
+            bookingReady = !tokensFullForToday && !(opening && opening.not_open);
+            bookingOpeningDeadline = !bookingReady && !tokensFullForToday && opening && opening.not_open
+                ? performance.now() + Math.max(0, opening.opens_at - opening.server_time) * 1000 : null;
+        } else {
+            bookingReady = false;
+            tokensFullForToday = false;
+            bookingAvailabilityMessage = 'सध्या टोकन उपलब्ध नाहीत. कृपया थोड्या वेळाने पुन्हा पाहा.';
+        }
+        if (bookingOpeningDeadline !== null && bookingOpeningDeadline > performance.now()) {
+            if (bookingOpeningIntervalId === null) {
+                bookingOpeningIntervalId = window.setInterval(renderBookingOpeningCountdown, 1000);
+            }
+        } else {
+            stopBookingOpeningCountdown();
+        }
+        renderBookingAvailability();
+    }
+
+    function startAvailabilityRefreshLoop() {
 
         function getAvailabilityRefreshDelay() {
             if (document.hidden) {
@@ -1567,7 +1628,7 @@
 
     function updateGetTokenButton() {
         var tokenButtonLabel = '\u091f\u094b\u0915\u0928 \u0918\u094d\u092f\u093e';
-        if (tokensFullForToday || isCooldownActive() || requestInFlight) {
+        if (!bookingReady || tokensFullForToday || isCooldownActive() || requestInFlight) {
             getTokenButton.classList.add('hidden');
             getTokenButton.disabled = true;
             getTokenButton.textContent = tokenButtonLabel;
@@ -1627,12 +1688,7 @@
         showPrinterStage(false);
         stopPrinterSound();
 
-        if (tokensFullForToday) {
-            applyTokensFullState();
-            return;
-        }
-
-        clearTokensFullStateForInput();
+        renderBookingAvailability();
         setStatus('', null);
     }
 
@@ -1687,6 +1743,7 @@
         }
 
         hideKeypadAndActionButtons();
+        bookingOpeningNotice.classList.add('hidden');
         showPrinterStage(true);
         setPrintLayoutActive(true);
         setTokensFullNoticeVisible(false);
@@ -1729,6 +1786,7 @@
             cooldownEndsAt = savedCooldown;
             hideKeypadAndActionButtons();
             showPrinterStage(true);
+            bookingOpeningNotice.classList.add('hidden');
             setPrintLayoutActive(true);
             setTokensFullNoticeVisible(false);
             setEntrySectionVisible(true);
@@ -1764,7 +1822,7 @@
     }
 
     function handleDigitPress(digit) {
-        if (requestInFlight || tokensFullForToday || isCooldownActive()) {
+        if (!bookingReady || requestInFlight || tokensFullForToday || isCooldownActive()) {
             return;
         }
         if (!/^\d$/.test(digit)) {
@@ -1782,7 +1840,7 @@
     }
 
     function handleBackspacePress() {
-        if (requestInFlight || tokensFullForToday || isCooldownActive()) {
+        if (!bookingReady || requestInFlight || tokensFullForToday || isCooldownActive()) {
             return;
         }
         if (phoneDigits.length === 0) {
@@ -1814,7 +1872,7 @@
     }
 
     async function requestToken() {
-        if (requestInFlight || tokensFullForToday || isCooldownActive()) {
+        if (!bookingReady || requestInFlight || tokensFullForToday || isCooldownActive()) {
             return;
         }
         if (!isValidPhone(phoneDigits)) {
@@ -1833,24 +1891,20 @@
             volume: 0.06
         });
 
-        var printAnimationPromise = Promise.resolve();
-
         try {
             var apiPromise = callGenerateTokenApi(submittedPhone);
             await animateButtonPress();
-            hideKeypadAndActionButtons();
-            setPrintLayoutActive(true);
-            setTokensFullNoticeVisible(false);
-            setEntrySectionVisible(true);
-            setInteractionTitleVisible(false);
-            setPhoneDisplayVisible(false);
-            resetPrintedTicketContent();
-            printAnimationPromise = playPrinterAnimation();
-
             var data = await apiPromise;
-            await printAnimationPromise;
 
             if (data.success) {
+                hideKeypadAndActionButtons();
+                setPrintLayoutActive(true);
+                setTokensFullNoticeVisible(false);
+                setEntrySectionVisible(true);
+                setInteractionTitleVisible(false);
+                setPhoneDisplayVisible(false);
+                resetPrintedTicketContent();
+                await playPrinterAnimation();
                 var generatedToken = data.token || data.token_no;
                 var now = new Date();
                 var details = {
@@ -1899,6 +1953,11 @@
                 return;
             }
 
+            if (data.opening && data.opening.not_open) {
+                applyAvailabilityState({remaining: Number(data.remaining_tokens), opening: data.opening});
+                return;
+            }
+
             if (data.duplicate_booking) {
                 setStatus(data.message || 'Token already booked with this number.', 'error');
             } else if (data.invalid_phone) {
@@ -1913,7 +1972,6 @@
             setPhoneDisplayVisible(true);
             keypad.classList.remove('hidden');
         } catch (error) {
-            await printAnimationPromise;
             showPrinterStage(false);
             setPrintLayoutActive(false);
             setInteractionTitleVisible(true);
@@ -1923,9 +1981,7 @@
             setStatus('\u0928\u0947\u091f\u0935\u0930\u094d\u0915 \u0938\u092e\u0938\u094d\u092f\u093e \u0906\u0939\u0947. \u0915\u0943\u092a\u092f\u093e \u092a\u0941\u0928\u094d\u0939\u093e \u092a\u094d\u0930\u092f\u0924\u094d\u0928 \u0915\u0930\u093e.', 'error');
         } finally {
             requestInFlight = false;
-            if (!tokensFullForToday && !isCooldownActive()) {
-                updateGetTokenButton();
-            }
+            renderBookingAvailability();
         }
     }
 
@@ -1958,6 +2014,7 @@
 
     window.addEventListener('beforeunload', function () {
         stopExternalTts();
+        stopBookingOpeningCountdown();
         if (availabilityRefreshIntervalId) {
             window.clearTimeout(availabilityRefreshIntervalId);
             availabilityRefreshIntervalId = null;
@@ -2016,17 +2073,5 @@
     loadTabletSettings();
     startSettingsRefreshLoop();
     restoreCooldown();
-    fetchTodayAvailability().then(function (availability) {
-        if (!availability) {
-            return;
-        }
-        if (availability.remaining <= 0 && !isCooldownActive()) {
-            applyTokensFullState();
-            return;
-        }
-        if (availability.remaining > 0 && !isCooldownActive()) {
-            clearTokensFullStateForInput();
-        }
-    });
     startAvailabilityRefreshLoop();
 })();

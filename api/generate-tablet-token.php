@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../helpers/token_service_slot.php';
+require_once __DIR__ . '/../helpers/token_booking_opening.php';
 
 header('Content-Type: application/json');
 if (session_status() === PHP_SESSION_NONE) {
@@ -99,6 +100,27 @@ $mobileNumber = $phoneNumber;
 try {
     $pdo->beginTransaction();
 
+    $slot = findTokenBookingSchedule($pdo, $tokenDate, $location, true);
+    if (!$slot || (int) $slot['unbooked_tokens'] <= 0) {
+        $pdo->rollBack();
+        respond([
+            'success' => false,
+            'full' => true,
+            'remaining_tokens' => 0,
+            'message' => "Today's tokens are full. Please come tomorrow."
+        ]);
+    }
+    $opening = tokenBookingOpening($slot, $tokenDate);
+    if ($opening['not_open']) {
+        $pdo->rollBack();
+        respond([
+            'success' => false,
+            'opening' => $opening,
+            'remaining_tokens' => (int) $slot['unbooked_tokens'],
+            'message' => 'Token booking has not opened yet.',
+        ], 409);
+    }
+
     // Prevent repeat booking with the same mobile number on the same day.
     $duplicateStmt = $pdo->prepare(
         "SELECT id
@@ -121,31 +143,6 @@ try {
             'duplicate_booking' => true,
             'message' => 'Token already booked with this number.'
         ], 409);
-    }
-
-    $slotStmt = $pdo->prepare(
-        'SELECT id, token_date, from_time, to_time, unbooked_tokens, total_tokens
-         FROM token_management
-         WHERE (
-             DATE(token_date) = ?
-             OR token_date = ?
-             OR STR_TO_DATE(token_date, "%d-%m-%Y") = ?
-         )
-         AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-         LIMIT 1
-         FOR UPDATE'
-    );
-    $slotStmt->execute([$tokenDate, $tokenDate, $tokenDate, $location]);
-    $slot = $slotStmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$slot || (int) $slot['unbooked_tokens'] <= 0) {
-        $pdo->rollBack();
-        respond([
-            'success' => false,
-            'full' => true,
-            'remaining_tokens' => 0,
-            'message' => "Today's tokens are full. Please come tomorrow."
-        ]);
     }
 
     $maxTokenStmt = $pdo->prepare(
