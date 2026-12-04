@@ -285,9 +285,9 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         }
         .call-btn { background: #9a5700; color: #fff; }
         .present-btn, .complete-btn { background: #217a35; color: #fff; }
-        .revert-btn { background: #67368f; color: #fff; }
+        .revert-btn { background: #5a295f; color: #fff; }
         .skip-btn { background: #ffe08a; color: #522e09; }
-        .unskip-btn { background: #1c5fa8; color: #fff; }
+        .unskip-btn { background: #c5efe6; color: #124641; box-shadow: inset 0 0 0 1px #6ab2a4; }
         .delete-btn { background: #c00; color: #fff; margin-right: 0; }
         .called-row td {
             background: #fff4cf !important;
