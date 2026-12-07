@@ -105,11 +105,25 @@ $actionCount = array_sum(array_map(static fn (array $page): int => count($page['
                     <option value="denied">Effective denial</option>
                 </select>
             </div>
-            <p class="permission-help">Inherit uses the account's existing permissions. Allow or Block applies to that specific control. A workflow may need page access, its data lookups, and the action itself.</p>
+            <p class="permission-help">Turn a module off to hide it and block access for this account. Turn it on to configure its saved controls. Inherit uses the account's existing permissions.</p>
             <p id="permissionNoResults" class="permission-notice" hidden>No controls match your filters.</p>
             <?php foreach ($modules as $module => $pages): ?>
-                <details class="permission-module" data-permission-module open>
+                <?php
+                $moduleKey = vs_admin_module_permission_key($module);
+                $moduleEnabled = $current[$moduleKey] ?? true;
+                ?>
+                <div class="permission-module" data-permission-module>
+                    <label class="permission-module-switch">
+                        <input type="hidden" name="access[<?= $esc($moduleKey) ?>]" value="deny">
+                        <input type="checkbox" role="switch" name="access[<?= $esc($moduleKey) ?>]" value="inherit"
+                            aria-label="<?= $esc($module) ?> module access" data-module-switch <?= $moduleEnabled ? 'checked' : '' ?>>
+                        <span class="permission-switch-track" aria-hidden="true"></span>
+                        <span class="permission-switch-on" aria-hidden="true">On</span>
+                        <span class="permission-switch-off" aria-hidden="true">Off</span>
+                    </label>
+                    <details data-module-details <?= $moduleEnabled ? 'open' : '' ?>>
                     <summary><strong><?= $esc($module) ?></strong><span data-module-count></span></summary>
+                    <div data-module-controls <?= $moduleEnabled ? '' : 'hidden' ?>>
                     <?php foreach ($pages as $page => $routes): ?>
                         <section class="permission-section" data-permission-section>
                             <h2><?= $esc($page === 'main' ? $module : $page) ?></h2>
@@ -135,7 +149,9 @@ $actionCount = array_sum(array_map(static fn (array $page): int => count($page['
                             <?php endforeach; ?>
                         </section>
                     <?php endforeach; ?>
-                </details>
+                    </div>
+                    </details>
+                </div>
             <?php endforeach; ?>
             <div class="permission-footer">
                 <span id="permissionChanges" aria-live="polite"></span>

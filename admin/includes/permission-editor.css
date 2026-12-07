@@ -16,9 +16,19 @@ body { margin:0; background:#f7f6f5; color:#302829; font-family:"Segoe UI",Arial
 .permission-button.primary { color:#fff; background:var(--ink); border-color:var(--ink); }
 .permission-notice, .permission-help { margin:10px 0; padding:10px 12px; border-radius:7px; background:#fff5df; }
 .permission-notice.error { background:#fce1df; color:#781e20; }
-.permission-module { margin:0 0 12px; }
-.permission-module summary { cursor:pointer; padding:12px 15px; color:var(--ink); background:#fff6f6; border-radius:10px; }
+.permission-module { position:relative; margin:0 0 12px; }
+.permission-module summary { cursor:pointer; min-height:46px; padding:12px 110px 12px 15px; color:var(--ink); background:#fff6f6; border-radius:10px; }
 .permission-module summary span { margin-left:8px; color:#685b5c; font-size:.85rem; }
+.permission-module-switch { position:absolute; top:5px; right:12px; z-index:1; display:flex; align-items:center; gap:7px; padding:6px; min-height:36px; border-radius:6px; color:#554747; font-size:.9rem; font-weight:650; cursor:pointer; }
+.permission-module-switch [type="checkbox"] { position:absolute; width:1px; height:1px; opacity:0; }
+.permission-switch-track { position:relative; width:38px; height:22px; border-radius:12px; background:#776c6c; }
+.permission-switch-track::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; }
+.permission-module-switch input:checked + .permission-switch-track { background:#22663d; }
+.permission-module-switch input:checked + .permission-switch-track::after { transform:translateX(16px); }
+.permission-module-switch input:focus-visible + .permission-switch-track { outline:2px solid #9a2634; outline-offset:2px; }
+.permission-switch-on, .permission-switch-off { min-width:2ch; }
+.permission-switch-on, .permission-module-switch input:checked ~ .permission-switch-off { display:none; }
+.permission-module-switch input:checked ~ .permission-switch-on { display:inline; }
 .permission-section { padding:11px 14px; }
 .permission-section + .permission-section, .permission-page + .permission-page { border-top:1px solid var(--border); }
 .permission-section h2, .permission-page h3 { margin:0; }

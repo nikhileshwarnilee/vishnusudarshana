@@ -418,6 +418,10 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
             // Always show Logout
             continue;
         }
+        if (!vs_admin_module_enabled((int) $user_id, $menuLabel)) {
+            unset($menu[$menuLabel]);
+            continue;
+        }
         if ($menuLabel === 'Dashboard') {
             // Dashboard is a main menu, treat as 'main' permission
             $menu[$menuLabel]['url'] = $baseUrl . '/admin/staff-dashboard.php';

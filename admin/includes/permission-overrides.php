@@ -44,6 +44,17 @@ function vs_admin_permission_revision(array $decisions): string
     return hash('sha256', json_encode($decisions, JSON_THROW_ON_ERROR));
 }
 
+function vs_admin_module_permission_key(string $module): string
+{
+    return 'module#' . $module;
+}
+
+function vs_admin_module_enabled(int $userId, string $module): bool
+{
+    return vs_admin_has_full_access($userId)
+        || (vs_admin_permission_overrides($userId)[vs_admin_module_permission_key($module)] ?? true);
+}
+
 function vs_admin_matches_permission_field(string $selector): bool
 {
     $negative = str_starts_with($selector, '!');
@@ -96,11 +107,15 @@ function vs_admin_inherits_operation(int $userId, string $route, string $operati
 
 function vs_admin_can_access_operation(int $userId, string $route, string $operation): bool
 {
-    if ($userId <= 0 || !isset(vs_admin_permission_catalog()[$route]['actions'][$operation])) {
+    $entry = vs_admin_permission_catalog()[$route] ?? null;
+    if ($userId <= 0 || !isset($entry['actions'][$operation])) {
         return false;
     }
     if (vs_admin_has_full_access($userId)) {
         return true;
+    }
+    if (!vs_admin_module_enabled($userId, $entry['module'])) {
+        return false;
     }
     $decisions = vs_admin_permission_overrides($userId);
     return $decisions[$route . '#' . $operation] ?? vs_admin_inherits_operation($userId, $route, $operation);
@@ -130,8 +145,9 @@ function vs_admin_save_permission_overrides(PDO $pdo, int $userId, array $submit
 {
     $keys = [];
     foreach (vs_admin_permission_catalog() as $route => $entry) {
+        $keys[vs_admin_module_permission_key($entry['module'])] = ['inherit', 'deny'];
         foreach ($entry['actions'] as $action => $details) {
-            $keys[$route . '#' . $action] = true;
+            $keys[$route . '#' . $action] = ['inherit', 'allow', 'deny'];
         }
     }
 
@@ -139,8 +155,8 @@ function vs_admin_save_permission_overrides(PDO $pdo, int $userId, array $submit
     if (array_diff_key($keys, $submitted) || array_diff_key($submitted, $keys)) {
         throw new DomainException('The permissions form is incomplete. Reload the page before saving.');
     }
-    foreach ($submitted as $decision) {
-        if (!in_array($decision, ['inherit', 'allow', 'deny'], true)) {
+    foreach ($submitted as $key => $decision) {
+        if (!in_array($decision, $keys[$key], true)) {
             throw new DomainException('The permissions form contains an invalid choice.');
         }
     }
