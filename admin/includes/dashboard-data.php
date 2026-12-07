@@ -83,20 +83,23 @@ if (!function_exists('vs_dashboard_get_permissions')) {
             return ['__all' => true];
         }
 
+        $routes = [
+            'services/appointments.php', 'services/accepted-appointments.php', 'services/completed-appointments.php',
+            'services/failed-appointments.php', 'services/service-request-list.php', 'services/failed-service-requests.php',
+            'services/servicepayments.php', 'reception/visitors-log.php', 'token-management/booked-tokens.php',
+            'token-management/index.php', 'events/dashboard.php', 'events/verifications.php', 'events/payment-verification.php',
+            'events/pending-payments.php', 'events/waitlist.php', 'events/checkin.php', 'crm/customerdatabase.php',
+            'cif/index.php', 'cif/clients.php', 'schedule/manage-schedule.php', 'website/blogs-management.php',
+        ];
         $allowed = [];
-        try {
-            $stmt = $pdo->prepare('SELECT menu, submenu FROM user_permissions WHERE user_id = ? AND action = "view"');
-            $stmt->execute([$userId]);
-            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                $menu = trim((string)($row['menu'] ?? ''));
-                $submenu = trim((string)($row['submenu'] ?? ''));
-                if ($menu !== '' && $submenu !== '') {
-                    $allowed[$menu][$submenu] = true;
-                }
+        $map = vs_admin_permission_map();
+        foreach ($routes as $route) {
+            if (vs_admin_can_access_route($userId, $route, 'view')) {
+                [$menu, $page] = $map[$route]['pairs'][0];
+                $allowed[$menu][$page] = true;
             }
-        } catch (Throwable $e) {
-            $allowed = [];
         }
+        $allowed['Billing']['Customer Dues'] = vs_admin_can_access_operation($userId, 'payments/invoice-list.php', 'dues');
 
         return $allowed;
     }

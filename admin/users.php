@@ -120,9 +120,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax'])) {
                 $stmt = $pdo->prepare('UPDATE users SET name=?, email=?, mobile=? WHERE id=?');
                 $stmt->execute([$name, $email, $mobile, $id]);
             }
-            // Update permissions
-            $pdo->prepare('DELETE FROM user_permissions WHERE user_id=?')->execute([$id]);
-            if (!empty($permissions)) {
+            if (array_key_exists('perm', $_POST)) {
+                $pdo->prepare('DELETE FROM user_permissions WHERE user_id=?')->execute([$id]);
                 $permStmt = $pdo->prepare('INSERT INTO user_permissions (user_id, menu, submenu, action) VALUES (?, ?, ?, ?)');
                 foreach ($permissions as $menu => $subs) {
                     foreach ($subs as $submenu => $actions) {
@@ -143,7 +142,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax'])) {
     }
     if ($_POST['ajax'] === 'delete' && isset($_POST['id'])) {
         $id = (int)$_POST['id'];
-        $pdo->prepare('DELETE FROM users WHERE id=?')->execute([$id]);
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([$id]);
+            $pdo->prepare('DELETE FROM user_permissions WHERE user_id=?')->execute([$id]);
+            try {
+                $pdo->prepare('DELETE FROM admin_permission_overrides WHERE user_id=?')->execute([$id]);
+            } catch (PDOException $e) {
+                if ((string) $e->getCode() !== '42S02') {
+                    throw $e;
+                }
+            }
+            $pdo->prepare('DELETE FROM users WHERE id=?')->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            echo json_encode(['success' => false, 'msg' => 'Could not delete the user.']);
+            exit;
+        }
         echo json_encode(['success' => true, 'msg' => 'User deleted.']);
         exit;
     }

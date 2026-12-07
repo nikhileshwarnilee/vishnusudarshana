@@ -935,7 +935,7 @@ h1 {
         </div>
     </div>
     <div class="page-title-actions">
-        <button id="refreshRollbackBtn" title="Run Auto Rollback" style="background:none;border:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:6px;">
+        <button id="refreshRollbackBtn" title="Run Auto Rollback" style="background:none;border:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:6px;" <?= vs_admin_can_access_route((int) $_SESSION['user_id'], 'services/auto_rollback_appointments.php', 'edit') ? '' : 'disabled' ?>>
             <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" viewBox="0 0 24 24"><path fill="#007bff" d="M12 6V3l-5 5 5 5V8c3.31 0 6 2.69 6 6 0 1.3-.42 2.5-1.13 3.47l1.46 1.46A7.938 7.938 0 0020 14c0-4.42-3.58-8-8-8zm-6.87 2.53L3.67 7.07A7.938 7.938 0 004 10c0 4.42 3.58 8 8 8v3l5-5-5-5v3c-3.31 0-6-2.69-6-6 0-1.3.42-2.5 1.13-3.47z"/></svg>
             <span style="font-size:0.9em;color:#007bff;vertical-align:middle;">Refresh</span>
         </button>
@@ -979,7 +979,7 @@ document.getElementById('refreshRollbackBtn').onclick = function() {
     btn.disabled = true;
     btn.style.opacity = 0.6;
     document.getElementById('rollbackMsg').textContent = 'Running auto-rollback...';
-    fetch('auto_rollback_appointments.php')
+    fetch('auto_rollback_appointments.php', {method: 'POST'})
         .then(r => r.text())
         .then(msg => {
             document.getElementById('rollbackMsg').textContent = msg || 'Auto-rollback completed.';

@@ -116,9 +116,10 @@
         }
     }
 
-    function sendCustomerReminder(customerId, invoiceId) {
-        var fields = new URLSearchParams({action: 'send_due_reminder', customer_id: customerId});
+    function sendCustomerReminder(customerId, invoiceId, job) {
+        var fields = new URLSearchParams({action: job ? 'send_bulk_due_reminder' : 'send_due_reminder', customer_id: customerId});
         if (invoiceId > 0) fields.set('invoice_id', invoiceId);
+        if (job) fields.set('job', job);
         return post('send_due_reminder.php', fields);
     }
 
@@ -156,7 +157,7 @@
             for (var i = 0; i < ids.length; i++) {
                 showFeedback(feedback, 'Sending WhatsApp reminders (' + (i + 1) + ' of ' + ids.length + ')…');
                 try {
-                    await sendCustomerReminder(ids[i]);
+                    await sendCustomerReminder(ids[i], 0, recipients.job);
                     sent++;
                 } catch (error) {
                     if (error.status === 401 || error.status === 403) {

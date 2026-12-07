@@ -3,9 +3,11 @@
  * Centralized admin permission enforcement.
  *
  * This guard maps admin routes to permission rows in user_permissions
- * (menu + submenu + action) and enforces view/edit/delete access.
+ * (menu + submenu + action), then applies per-operation staff decisions.
  */
 require_once __DIR__ . '/admin-auth.php';
+require_once __DIR__ . '/permission-catalog.php';
+require_once __DIR__ . '/permission-overrides.php';
 
 // PHP 7 compatibility for shared hosts that don't provide PHP 8 string helpers.
 if (!function_exists('str_contains')) {
@@ -56,6 +58,8 @@ if (!function_exists('vs_admin_permission_map')) {
             'token-management/edit-token.php' => ['pairs' => [['Reception', 'Token Management']], 'action' => 'edit'],
             'token-management/delete-token.php' => ['pairs' => [['Reception', 'Token Management']], 'action' => 'delete'],
             'token-management/delete-old-tokens.php' => ['pairs' => [['Reception', 'Token Management']], 'action' => 'delete'],
+            'token-management/call-booking.php' => ['pairs' => [['Reception', 'Booked Tokens']], 'action' => 'edit'],
+            'api/save-settings.php' => ['pairs' => [['Reception', 'Token Management']], 'action' => 'edit'],
             'token-management/complete-booking.php' => ['pairs' => [['Reception', 'Booked Tokens']], 'action' => 'edit'],
             'token-management/delete-booking.php' => ['pairs' => [['Reception', 'Booked Tokens']], 'action' => 'delete'],
             'token-management/manage-booking.php' => ['pairs' => [['Reception', 'Booked Tokens']]],
@@ -80,6 +84,7 @@ if (!function_exists('vs_admin_permission_map')) {
             'services/completed-appointments.php' => ['pairs' => [['Appointments', 'Completed Appointments']]],
             'services/failed-appointments.php' => ['pairs' => [['Appointments', 'Failed Appointments']]],
             'services/booking-slots.php' => ['pairs' => [['Appointments', 'Settings'], ['Appointments', 'Block Slots']]],
+            'services/auto_rollback_appointments.php' => ['pairs' => [['Appointments', 'Pending Appointments']], 'action' => 'edit'],
 
             // Services
             'services/service-request-list.php' => ['pairs' => [['Services', 'Service Request List']]],
@@ -143,6 +148,7 @@ if (!function_exists('vs_admin_permission_map')) {
 
             // Billing
             'payments/create-invoice.php' => ['pairs' => [['Billing', 'Create Invoice']]],
+            'payments/quick-collection.php' => ['pairs' => [['Billing', 'Quick Collection'], ['Billing', 'Create Invoice']], 'action' => 'view'],
             'payments/save_invoice.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'edit'],
             'payments/add_customer.php' => ['pairs' => [['Billing', 'Create Invoice']], 'action' => 'edit'],
             'payments/update_customer_mobile.php' => ['pairs' => [['Billing', 'Create Invoice'], ['Billing', 'Invoices List'], ['Billing', 'Customer Dues']], 'action' => 'edit'],
@@ -191,6 +197,7 @@ if (!function_exists('vs_admin_permission_map')) {
             'website/upload-editor-image.php' => ['pairs' => [['Site Mgt', 'Blogs Management']], 'action' => 'edit'],
             'website/delete-blog-image.php' => ['pairs' => [['Site Mgt', 'Blogs Management']], 'action' => 'delete'],
             'website/update-site-data.php' => ['pairs' => [['Site Mgt', 'Update Site Data']]],
+            'website/marquee-editor-frame.php' => ['pairs' => [['Site Mgt', 'Update Site Data']], 'action' => 'view'],
 
             // Settings
             'settings/password.php' => ['pairs' => [['Settings', 'Change Password']]],
@@ -200,6 +207,7 @@ if (!function_exists('vs_admin_permission_map')) {
             // Popup title manager (used from admin data-entry popups)
             'popup_titles_handler.php' => ['pairs' => [['Billing', 'Create Invoice']]],
             'popup-floating.php' => ['pairs' => [['Billing', 'Create Invoice']]],
+            'internal_clipboard_handler.php' => ['pairs' => [['Settings', 'Internal Clipboard']]],
         ];
 
         return $map;
@@ -296,10 +304,12 @@ if (!function_exists('vs_admin_permissions_matrix')) {
 
         if ($userId === null) {
             $GLOBALS['_vs_admin_permission_cache'] = [];
+            $GLOBALS['_vs_admin_override_cache'] = [];
             return;
         }
 
         unset($GLOBALS['_vs_admin_permission_cache'][(int)$userId]);
+        unset($GLOBALS['_vs_admin_override_cache'][(int)$userId]);
     }
 
     function vs_admin_permissions_matrix(int $userId): array
@@ -341,23 +351,21 @@ if (!function_exists('vs_admin_permissions_matrix')) {
     }
 }
 
+function vs_admin_has_full_access(int $userId): bool
+{
+    if ($userId === 1 && vs_admin_use_id1_fallback()) {
+        return true;
+    }
+
+    return session_status() === PHP_SESSION_ACTIVE
+        && (int) ($_SESSION['user_id'] ?? 0) === $userId
+        && vs_admin_is_super_admin();
+}
+
 if (!function_exists('vs_admin_user_has_permission')) {
     function vs_admin_user_has_permission(int $userId, string $menu, string $submenu, string $action): bool
     {
-        if (
-            $userId === 1 &&
-            function_exists('vs_admin_use_id1_fallback') &&
-            vs_admin_use_id1_fallback()
-        ) {
-            return true;
-        }
-
-        if (
-            session_status() === PHP_SESSION_ACTIVE &&
-            (int)($_SESSION['user_id'] ?? 0) === $userId &&
-            function_exists('vs_admin_is_super_admin') &&
-            vs_admin_is_super_admin()
-        ) {
+        if (vs_admin_has_full_access($userId)) {
             return true;
         }
 
@@ -392,20 +400,7 @@ if (!function_exists('vs_admin_permission_denied')) {
 if (!function_exists('admin_enforce_mapped_permission')) {
     function vs_admin_can_access_route(int $userId, string $route, string $requestedAction = 'auto'): bool
     {
-        if (
-            $userId === 1 &&
-            function_exists('vs_admin_use_id1_fallback') &&
-            vs_admin_use_id1_fallback()
-        ) {
-            return true;
-        }
-
-        if (
-            session_status() === PHP_SESSION_ACTIVE &&
-            (int)($_SESSION['user_id'] ?? 0) === $userId &&
-            function_exists('vs_admin_is_super_admin') &&
-            vs_admin_is_super_admin()
-        ) {
+        if (vs_admin_has_full_access($userId)) {
             return true;
         }
 
@@ -417,10 +412,19 @@ if (!function_exists('admin_enforce_mapped_permission')) {
 
         $action = $requestedAction !== 'auto'
             ? strtolower($requestedAction)
-            : strtolower((string)($rule['action'] ?? 'auto'));
+            : strtolower((string)($rule['action'] ?? 'view'));
 
-        if ($action === 'auto') {
-            $action = vs_admin_guess_action($route);
+        $operations = vs_admin_permission_catalog()[$route]['actions'] ?? [];
+        if ($operations) {
+            if (isset($operations[$action])) {
+                return vs_admin_can_access_operation($userId, $route, $action);
+            }
+            foreach ($operations as $key => $operation) {
+                if ($operation[1] === $action && vs_admin_can_access_operation($userId, $route, $key)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         foreach ($rule['pairs'] as $pair) {
@@ -438,7 +442,11 @@ if (!function_exists('admin_enforce_mapped_permission')) {
 if (!function_exists('admin_enforce_mapped_permission')) {
     function admin_enforce_mapped_permission(string $requestedAction = 'auto'): bool
     {
-        $route = vs_admin_current_route();
+        return vs_admin_enforce_route_permission(vs_admin_current_route(), $requestedAction);
+    }
+
+    function vs_admin_enforce_route_permission(string $route, string $requestedAction = 'auto'): bool
+    {
         $map = vs_admin_permission_map();
         $rule = $map[$route] ?? null;
 
@@ -467,11 +475,33 @@ if (!function_exists('admin_enforce_mapped_permission')) {
             ? strtolower($requestedAction)
             : strtolower((string)($rule['action'] ?? 'auto'));
 
-        if ($action === 'auto') {
-            $action = vs_admin_guess_action($route);
+        $catalog = vs_admin_permission_catalog();
+        $operations = $catalog[$route]['actions'] ?? [];
+        $matched = vs_admin_matching_operations($route);
+        if ($matched) {
+            foreach ($matched as $operation) {
+                if (!vs_admin_can_access_operation($userId, $route, $operation)) {
+                    vs_admin_permission_denied('You do not have permission to perform this action.', 403, $route);
+                }
+            }
+            return true;
         }
 
-        if (vs_admin_can_access_route($userId, $route, $action)) {
+        if ($operations) {
+            $readRequest = in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'HEAD'], true);
+            if (($action === 'auto' && $readRequest) || ($readRequest && isset($operations['view']))) {
+                $action = 'view';
+            } elseif ($action === 'auto') {
+                $action = vs_admin_guess_action($route);
+            }
+            if ($route === 'payments/invoice-list.php' && $action === 'view'
+                && vs_admin_can_access_route($userId, $route, 'view')) {
+                return true;
+            }
+            if (isset($operations[$action]) && vs_admin_can_access_operation($userId, $route, $action)) {
+                return true;
+            }
+        } elseif (vs_admin_can_access_route($userId, $route, $action === 'auto' ? vs_admin_guess_action($route) : $action)) {
             return true;
         }
 

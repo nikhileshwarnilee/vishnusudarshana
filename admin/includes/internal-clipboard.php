@@ -1,4 +1,8 @@
 <?php
+if (!function_exists('vs_admin_can_access_operation')
+    || !vs_admin_can_access_operation((int) ($_SESSION['user_id'] ?? 0), 'internal_clipboard_handler.php', 'view')) {
+    return;
+}
 if (defined('VS_INTERNAL_CLIPBOARD_WIDGET_INCLUDE')) {
     return;
 }

@@ -6,10 +6,11 @@ require_once __DIR__ . '/../../helpers/customer_directory.php';
 
 $userId = (int) $_SESSION['user_id'];
 $canViewBirth = vs_admin_can_access_route($userId, 'cif/clients.php', 'view');
-$canEdit = $canViewBirth && vs_admin_can_access_route($userId, 'cif/clients.php', 'edit');
-$canDelete = $canViewBirth && vs_admin_can_access_route($userId, 'cif/clients.php', 'delete');
-$canMessage = vs_admin_user_has_permission($userId, 'Reception', 'Customer Database', 'edit')
-    || vs_admin_user_has_permission($userId, 'CRM', 'Customer Database', 'edit');
+$canAdd = vs_admin_can_access_operation($userId, 'crm/customerdatabase.php', 'add');
+$canEdit = vs_admin_can_access_operation($userId, 'crm/customerdatabase.php', 'edit');
+$canDelete = vs_admin_can_access_operation($userId, 'crm/customerdatabase.php', 'delete');
+$canMessage = vs_admin_can_access_operation($userId, 'crm/customerdatabase.php', 'message');
+$canBulkMessage = vs_admin_can_access_operation($userId, 'crm/customerdatabase.php', 'bulk_message');
 $canOpenCif = vs_admin_can_access_route($userId, 'cif/index.php', 'view');
 $birthdaysOnly = $canViewBirth && ($_GET['birthdays'] ?? '') === 'today';
 $search = customerDirectoryText($_GET, 'search');
@@ -30,7 +31,7 @@ $json = static function (array $data, int $status = 200): void {
     exit;
 };
 
-if ($canEdit || $canDelete || $canMessage) {
+if ($canAdd || $canEdit || $canDelete || $canMessage || $canBulkMessage) {
     $_SESSION['customer_directory_csrf'] ??= bin2hex(random_bytes(32));
 }
 $csrf = $_SESSION['customer_directory_csrf'] ?? '';
@@ -40,11 +41,13 @@ $error = '';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = customerDirectoryText($_POST, 'action');
+    $clientId = filter_var($_POST['client_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
     $isMessage = in_array($action, ['custom_msg', 'bulk_send', 'bulk_next'], true);
     $allowed = match ($action) {
-        'custom_msg', 'bulk_send', 'bulk_next' => $canMessage,
+        'custom_msg' => $canMessage,
+        'bulk_send', 'bulk_next' => $canBulkMessage,
         'delete' => $canDelete,
-        'save' => $canEdit,
+        'save' => ($clientId === 0 ? $canAdd : $canEdit),
         default => false,
     };
     if (!$allowed || $csrf === '' || !hash_equals($csrf, customerDirectoryText($_POST, 'csrf_token'))) {
@@ -56,7 +59,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } else {
         try {
             if ($action === 'save') {
-                $clientId = filter_var($_POST['client_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
                 if ($clientId === false) {
                     throw new DomainException('Select a valid customer.');
                 }
@@ -169,7 +171,7 @@ $birthdays = $canViewBirth ? cifClientsWithBirthday($profiles, $birthdayToday) :
 $matching = customerDirectorySearch($birthdaysOnly ? $birthdays : $profiles, $search, $canViewBirth);
 uasort($matching, static fn (array $a, array $b): int => strnatcasecmp($a['name'], $b['name']) ?: strcmp($a['key'], $b['key']));
 if (($_GET['lookup'] ?? '') === '1') {
-    if (!$canEdit) {
+    if (!$canAdd) {
         $json([], 403);
     }
     $suggestions = $search === '' ? [] : array_map(
@@ -204,7 +206,7 @@ if (($_GET['fragment'] ?? '') === '1') {
 <main class="directory">
     <header class="directory-header">
         <h1>Customer Database</h1>
-        <?php if ($canMessage): ?><button type="button" class="directory-button" data-directory-message="all">Send Message to All</button><?php endif; ?>
+        <?php if ($canBulkMessage): ?><button type="button" class="directory-button" data-directory-message="all">Send Message to All</button><?php endif; ?>
     </header>
 
     <div id="directoryFeedback" class="directory-feedback" role="status" <?= $notice === '' && $error === '' ? 'hidden' : '' ?>><?= $esc($error ?: $notice) ?></div>
@@ -220,7 +222,7 @@ if (($_GET['fragment'] ?? '') === '1') {
         <?php endif; ?>
     </nav>
 
-    <?php if ($canEdit): ?>
+    <?php if ($canAdd || ($canEdit && $editId > 0)): ?>
         <details class="directory-panel" <?= $clientForm ? 'open' : '' ?>>
             <summary><?= $editId > 0 ? 'Edit customer' : 'Add customer' ?></summary>
             <form method="post" action="<?= $esc($returnUrl) ?>" class="directory-fields">
@@ -260,7 +262,7 @@ if (($_GET['fragment'] ?? '') === '1') {
         <p><?= $esc(implode(', ', array_column($sources, 0))) ?></p>
     </details>
 
-    <?php if ($canMessage): ?>
+    <?php if ($canMessage || $canBulkMessage): ?>
         <dialog id="directoryMessageDialog" aria-labelledby="directoryMessageTitle">
             <form id="directoryMessageForm" method="post">
                 <h2 id="directoryMessageTitle">Send WhatsApp message</h2>

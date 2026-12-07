@@ -1,8 +1,12 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
 admin_enforce_mapped_permission('auto');
-// Token Management Page
-// Add your token management logic here
+$tokenAdminId = (int) $_SESSION['user_id'];
+$canCreateSchedule = vs_admin_can_access_route($tokenAdminId, 'token-management/save-token.php');
+$canEditSchedule = vs_admin_can_access_route($tokenAdminId, 'token-management/edit-token.php');
+$canDeleteSchedule = vs_admin_can_access_route($tokenAdminId, 'token-management/delete-token.php');
+$canDeleteSchedules = vs_admin_can_access_route($tokenAdminId, 'token-management/delete-old-tokens.php');
+$canChangeTokenSetting = static fn (string $setting): bool => vs_admin_can_access_operation($tokenAdminId, 'api/save-settings.php', $setting);
 
 include '../includes/top-menu.php';
 ?>
@@ -81,7 +85,7 @@ include '../includes/top-menu.php';
         <label class="form-label">Note:
             <textarea name="note" class="form-input" placeholder="Enter note (optional)" rows="3" style="resize:vertical;"></textarea>
         </label>
-        <button type="submit" class="form-btn form-actions">Save</button>
+        <button type="submit" class="form-btn form-actions" <?= $canCreateSchedule ? '' : 'disabled' ?>>Save</button>
     </form>
     <div id="saveMsg" style="margin-top:16px;font-weight:600;text-align:center;"></div>
     <section class="settings-card" aria-label="Live Token Announcement Settings">
@@ -98,7 +102,7 @@ include '../includes/top-menu.php';
             </label>
         </div>
         <div class="language-actions">
-            <button type="button" id="saveLiveTokenAnnouncementBtn" class="language-save-btn">Save Announcement Setting</button>
+            <button type="button" id="saveLiveTokenAnnouncementBtn" class="language-save-btn" <?= $canChangeTokenSetting('live_announcements') ? '' : 'disabled' ?>>Save Announcement Setting</button>
             <span id="liveTokenAnnouncementSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -115,7 +119,7 @@ include '../includes/top-menu.php';
             </label>
         </div>
         <div class="language-actions">
-            <button type="button" id="saveLanguageBtn" class="language-save-btn">Save Language</button>
+            <button type="button" id="saveLanguageBtn" class="language-save-btn" <?= $canChangeTokenSetting('announcement_language') ? '' : 'disabled' ?>>Save Language</button>
             <span id="languageSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -132,7 +136,7 @@ include '../includes/top-menu.php';
             </label>
         </div>
         <div class="language-actions">
-            <button type="button" id="saveTabletWhatsAppBtn" class="language-save-btn">Save Tablet WhatsApp Setting</button>
+            <button type="button" id="saveTabletWhatsAppBtn" class="language-save-btn" <?= $canChangeTokenSetting('tablet_whatsapp') ? '' : 'disabled' ?>>Save Tablet WhatsApp Setting</button>
             <span id="tabletWhatsAppSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -150,7 +154,7 @@ include '../includes/top-menu.php';
             </label>
         </div>
         <div class="language-actions">
-            <button type="button" id="saveOnlineTokenBookingBtn" class="language-save-btn">Save Online Booking Setting</button>
+            <button type="button" id="saveOnlineTokenBookingBtn" class="language-save-btn" <?= $canChangeTokenSetting('online_booking') ? '' : 'disabled' ?>>Save Online Booking Setting</button>
             <span id="onlineTokenBookingSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -162,7 +166,7 @@ include '../includes/top-menu.php';
                 Cutoff Time
                 <input type="time" id="sameDayCutoffTime" class="form-input" style="max-width:180px;">
             </label>
-            <button type="button" id="saveSameDayCutoffBtn" class="language-save-btn">Save Stop Time</button>
+            <button type="button" id="saveSameDayCutoffBtn" class="language-save-btn" <?= $canChangeTokenSetting('online_cutoff') ? '' : 'disabled' ?>>Save Stop Time</button>
             <span id="sameDayCutoffSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -182,7 +186,7 @@ include '../includes/top-menu.php';
         <label for="tokenBookingCommonNoteText" class="form-label" style="margin-bottom:6px;">Common Note Content</label>
         <textarea id="tokenBookingCommonNoteText" class="form-input" rows="4" maxlength="3000" placeholder="Enter common notification text for book-token page..." style="resize:vertical;"></textarea>
         <div class="language-actions" style="margin-top:10px;">
-            <button type="button" id="saveTokenBookingCommonNoteBtn" class="language-save-btn">Save Common Note</button>
+            <button type="button" id="saveTokenBookingCommonNoteBtn" class="language-save-btn" <?= $canChangeTokenSetting('booking_note') ? '' : 'disabled' ?>>Save Common Note</button>
             <span id="tokenBookingCommonNoteSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -203,7 +207,7 @@ include '../includes/top-menu.php';
             </label>
         </div>
         <div class="language-actions" style="margin-top:10px;">
-            <button type="button" id="saveTabletTokenReceiptBtn" class="language-save-btn">Save Receipt Print Settings</button>
+            <button type="button" id="saveTabletTokenReceiptBtn" class="language-save-btn" <?= $canChangeTokenSetting('receipt') ? '' : 'disabled' ?>>Save Receipt Print Settings</button>
             <span id="tabletTokenReceiptSaveMsg" class="language-msg"></span>
         </div>
     </section>
@@ -633,7 +637,7 @@ include '../includes/top-menu.php';
             const filteredTokens = selectedCity ? tokens.filter(t => String(t.location || '').toLowerCase() === selectedCity) : tokens;
             let html = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">';
             html += '<h2 style="margin-bottom:0;">Saved Token Details</h2>';
-            html += '<button id="deleteOldTokensBtn" style="padding:8px 18px;background:#c00;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:1em;">Delete Old Tokens</button>';
+            if (<?= json_encode($canDeleteSchedules) ?>) html += '<button id="deleteOldTokensBtn" style="padding:8px 18px;background:#c00;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:1em;">Delete Old Tokens</button>';
             html += '</div>';
             if (filteredTokens.length === 0) {
                 html += '<div style="color:#c00;">No token details found.</div>';
@@ -688,8 +692,8 @@ include '../includes/top-menu.php';
                     html += '<td>'+(t.notes ? t.notes : '-')+'</td>';
                     html += '<td>'+t.created_at+'</td>';
                     html += '<td>';
-                    html += '<button class="edit-btn" data-id="'+t.id+'" style="margin-right:6px;padding:6px 12px;background:#1a8917;color:#fff;border:none;border-radius:6px;cursor:pointer;">Edit</button>';
-                    html += '<button class="delete-btn" data-id="'+t.id+'" style="padding:6px 12px;background:#c00;color:#fff;border:none;border-radius:6px;cursor:pointer;">Delete</button>';
+                    if (<?= json_encode($canEditSchedule) ?>) html += '<button class="edit-btn" data-id="'+t.id+'" style="margin-right:6px;padding:6px 12px;background:#1a8917;color:#fff;border:none;border-radius:6px;cursor:pointer;">Edit</button>';
+                    if (<?= json_encode($canDeleteSchedule) ?>) html += '<button class="delete-btn" data-id="'+t.id+'" style="padding:6px 12px;background:#c00;color:#fff;border:none;border-radius:6px;cursor:pointer;">Delete</button>';
                     html += '</td>';
                     html += '</tr>';
                 });
@@ -754,7 +758,9 @@ include '../includes/top-menu.php';
                     dateInput.readOnly = true;
                     locationSelect.disabled = true;
                     validateDateLocation(id);
-                    document.querySelector('button[type="submit"]').textContent = 'Update';
+                    const save = document.querySelector('#tokenForm button[type="submit"]');
+                    save.textContent = 'Update';
+                    save.disabled = false;
                 });
             });
             // Restore date/location to editable on new entry
@@ -804,7 +810,9 @@ include '../includes/top-menu.php';
                     document.getElementById('saveMsg').textContent = 'Token details updated successfully!';
                     form.reset();
                     window.editTokenId = null;
-                    document.querySelector('button[type="submit"]').textContent = 'Save';
+                    const save = form.querySelector('button[type="submit"]');
+                    save.textContent = 'Save';
+                    save.disabled = !<?= json_encode($canCreateSchedule) ?>;
                     fetchTokens();
                 } else {
                     document.getElementById('saveMsg').textContent = 'Failed to update token details.';

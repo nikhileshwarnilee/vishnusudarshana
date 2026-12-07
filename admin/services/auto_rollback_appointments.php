@@ -3,6 +3,14 @@
 // Auto-rollback accepted appointments not completed on assigned date
 // Safe to run multiple times, no UI output, logs via error_log()
 
+if (PHP_SAPI !== 'cli') {
+    require_once __DIR__ . '/../includes/permissions.php';
+    admin_enforce_mapped_permission('edit');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        exit;
+    }
+}
 require_once __DIR__ . '/../../config/db.php';
 
 

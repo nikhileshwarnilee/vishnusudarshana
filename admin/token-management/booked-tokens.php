@@ -5,11 +5,20 @@ admin_enforce_mapped_permission($isSettingsPost ? 'edit' : 'auto');
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/token_reminders.php';
 
-$canEditReminders = vs_admin_can_access_route((int) $_SESSION['user_id'], 'token-management/booked-tokens.php', 'edit');
+$reminderUserId = (int) $_SESSION['user_id'];
+$canEditReminders = vs_admin_can_access_operation($reminderUserId, 'token-management/booked-tokens.php', 'settings');
+$canSendReminders = vs_admin_can_access_route($reminderUserId, 'token-management/send-token-start-reminder.php', 'edit');
+$canDeleteOldBookings = vs_admin_can_access_route($reminderUserId, 'token-management/delete-old-bookings.php', 'delete');
+$canRevertBooking = vs_admin_can_access_route($reminderUserId, 'token-management/revert-booking.php', 'edit');
+$canUnskipBooking = vs_admin_can_access_operation($reminderUserId, 'token-management/skip-booking.php', 'unskip');
+$canSkipBooking = vs_admin_can_access_operation($reminderUserId, 'token-management/skip-booking.php', 'skip');
+$canCallBooking = vs_admin_can_access_route($reminderUserId, 'token-management/call-booking.php', 'edit');
+$canCompleteBooking = vs_admin_can_access_route($reminderUserId, 'token-management/complete-booking.php', 'edit');
+$canDeleteBooking = vs_admin_can_access_route($reminderUserId, 'token-management/delete-booking.php', 'delete');
 $settingsMessage = $_SESSION['token_reminder_settings_message'] ?? '';
 unset($_SESSION['token_reminder_settings_message']);
 
-if ($canEditReminders) {
+if ($canEditReminders || $canSendReminders) {
     $_SESSION['token_reminder_settings_csrf'] ??= bin2hex(random_bytes(32));
 }
 
@@ -326,7 +335,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             <h2>All Booked Token Details</h2>
             <div class="header-actions">
                 <a class="action-link" href="completed-tokens.php">Completed Tokens</a>
-                <button type="button" class="action-link danger-action" id="deletePreviousBookingsBtn">Delete Previous Records</button>
+                <?php if ($canDeleteOldBookings): ?><button type="button" class="action-link danger-action" id="deletePreviousBookingsBtn">Delete Previous Records</button><?php endif; ?>
                 <div class="filter-bar">
                     <label for="cityFilter">Filter by City:</label>
                     <select id="cityFilter">
@@ -463,7 +472,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 - <?= htmlspecialchars(ucfirst($city)) ?>
             </h3>
             <div class="group-meta">Total Tokens: <?= isset($tokenTotals[$date][$city]) ? $tokenTotals[$date][$city] : '-' ?> | Booked Tokens: <?= count($cityBookings) ?> | Per Token: <?= htmlspecialchars($perTokenLabel) ?></div>
-            <?php if ($date === $today && $canEditReminders): ?>
+            <?php if ($date === $today && $canSendReminders): ?>
                 <?php
                 $hasRecipients = (bool) array_filter($cityBookings, 'isTokenStartReminderRecipient');
                 $canSendReminder = $reminderSettings['enabled'] && $hasRecipients;
@@ -586,17 +595,17 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     </td>
                     <td>
                         <?php if ($bookingStatus === 'completed'): ?>
-                            <button class="revert-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Revert</button>
+                            <?php if ($canRevertBooking): ?><button class="revert-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Revert</button><?php endif; ?>
                         <?php elseif ($bookingStatus === 'skip'): ?>
-                            <button class="unskip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Unskip</button>
+                            <?php if ($canUnskipBooking): ?><button class="unskip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Unskip</button><?php endif; ?>
                         <?php elseif ($bookingStatus === 'called'): ?>
-                            <button class="present-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Present</button>
-                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button>
+                            <?php if ($canCompleteBooking): ?><button class="present-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Present</button><?php endif; ?>
+                            <?php if ($canSkipBooking): ?><button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button><?php endif; ?>
                         <?php else: ?>
-                            <button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Call</button>
-                            <button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button>
+                            <?php if ($canCallBooking): ?><button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Call</button><?php endif; ?>
+                            <?php if ($canSkipBooking): ?><button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button><?php endif; ?>
                         <?php endif; ?>
-                        <button class="delete-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Delete</button>
+                        <?php if ($canDeleteBooking): ?><button class="delete-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Delete</button><?php endif; ?>
                     </td>
                     <td><?= htmlspecialchars($b['created_at']) ?></td>
                 </tr>

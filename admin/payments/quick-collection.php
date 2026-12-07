@@ -1,19 +1,24 @@
 <?php
 /**
  * Fast, phone-friendly collection entry screen.
- * This page deliberately does not use the admin session so it can be opened
- * from a trusted bookmarked WebView after a pooja visit.
+ * Uses the admin session in the browser and the installed shortcut.
  */
+require_once __DIR__ . '/../includes/permissions.php';
+if (empty($billingAdminEntry)) {
+    admin_enforce_mapped_permission('view');
+}
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/billing_customer_mobile.php';
 
 $billingAdminEntry = !empty($billingAdminEntry);
-$billingEntryUserId = $billingAdminEntry ? (int) $_SESSION['user_id'] : 0;
-$canSaveInvoice = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/save_invoice.php');
+$billingEntryUserId = (int) $_SESSION['user_id'];
+$canSaveInvoice = vs_admin_can_access_route($billingEntryUserId, 'payments/save_invoice.php');
+$canAddBillingCustomer = vs_admin_can_access_route($billingEntryUserId, 'payments/add_customer.php');
+$canTakeInitialPayment = vs_admin_can_access_operation($billingEntryUserId, 'payments/create-invoice.php', 'initial_payment');
 $canEditCustomerMobile = $billingAdminEntry && vs_admin_can_access_route($billingEntryUserId, 'payments/update_customer_mobile.php');
-$canCollectBill = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/collect-payment.php');
-$canReadInvoiceHistory = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_invoices.php');
-$canReadPaymentHistory = !$billingAdminEntry || vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_payments.php');
+$canCollectBill = vs_admin_can_access_route($billingEntryUserId, 'payments/collect-payment.php');
+$canReadInvoiceHistory = vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_invoices.php');
+$canReadPaymentHistory = vs_admin_can_access_route($billingEntryUserId, 'payments/fetch_customer_payments.php');
 
 function vs_quick_collection_json(array $data, int $status = 200): void
 {
@@ -71,6 +76,9 @@ $action = trim((string)($_REQUEST['action'] ?? ''));
 if ($action !== '') {
     try {
         if ($action === 'customers') {
+            if (!vs_admin_can_access_operation($billingEntryUserId, 'payments/create-invoice.php', 'find_customer')) {
+                vs_quick_collection_json(['error' => 'You do not have permission to search billing customers.'], 403);
+            }
             $query = trim((string)($_GET['q'] ?? ''));
             if ($query === '') {
                 vs_quick_collection_json(['customers' => []]);
@@ -91,6 +99,9 @@ if ($action !== '') {
         }
 
         if ($action === 'products') {
+            if (!vs_admin_can_access_operation($billingEntryUserId, 'payments/create-invoice.php', 'find_service')) {
+                vs_quick_collection_json(['error' => 'You do not have permission to search billing services.'], 403);
+            }
             $query = trim((string)($_GET['q'] ?? ''));
             $stmt = $pdo->prepare("
                 SELECT MIN(service_name) AS service_name
@@ -176,6 +187,9 @@ if ($action !== '') {
             if ($invoiceIds ? !$canCollectBill : !$canSaveInvoice) {
                 vs_quick_collection_json(['success' => false, 'error' => 'You do not have permission for this billing action.'], 403);
             }
+            if (!$invoiceIds && $customerId <= 0 && !$canAddBillingCustomer) {
+                vs_quick_collection_json(['success' => false, 'error' => 'You do not have permission to add a billing customer.'], 403);
+            }
             $newCustomerName = trim((string)($_POST['new_customer_name'] ?? ''));
             $newCustomerMobile = billingNormalizeCustomerMobile($_POST['new_customer_mobile'] ?? null);
             $serviceName = trim((string)($_POST['service_name'] ?? ''));
@@ -183,6 +197,9 @@ if ($action !== '') {
             $totalAmount = (float)($_POST['total_amount'] ?? 0);
             $paidAmountInput = trim((string) ($_POST['paid_amount'] ?? ''));
             $paidAmount = $paidAmountInput === '' ? 0.0 : (float) $paidAmountInput;
+            if (!$invoiceIds && $paidAmount > 0 && !$canTakeInitialPayment) {
+                vs_quick_collection_json(['success' => false, 'error' => 'You do not have permission to record a payment on a new bill.'], 403);
+            }
             $note = trim((string)($_POST['note'] ?? ''));
 
             $date = DateTime::createFromFormat('Y-m-d', $invoiceDate);
@@ -457,7 +474,8 @@ $today = date('Y-m-d');
         <section class="card">
             <div class="section-heading">
                 <h2 class="card-title">Customer</h2>
-                <button class="link-button" type="button" id="showNewCustomer" aria-controls="newCustomerFields" aria-expanded="false">+ New customer</button>
+                <button class="link-button" type="button" id="showNewCustomer" aria-controls="newCustomerFields" aria-expanded="false"
+                    data-can-add="<?= $canAddBillingCustomer ? '1' : '0' ?>" <?= $canAddBillingCustomer ? '' : 'hidden' ?>>+ New customer</button>
             </div>
             <div id="customerLookup">
                 <label for="customerSearch">Find existing customer</label>
@@ -501,10 +519,10 @@ $today = date('Y-m-d');
             <div class="amounts">
                 <div class="field" id="billTotalField"><label for="totalAmount">Bill total</label><input id="totalAmount" name="total_amount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" enterkeyhint="next" required></div>
                 <div class="field" id="pendingAmountField" hidden><label for="pendingAmount">Selected bills total due</label><output id="pendingAmount" class="pending-amount">₹0.00</output></div>
-                <div class="field"><label for="paidAmount">Paid now</label><input id="paidAmount" name="paid_amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" enterkeyhint="done"></div>
+                <div class="field" id="paidAmountField" <?= $canTakeInitialPayment ? '' : 'hidden' ?>><label for="paidAmount">Paid now</label><input id="paidAmount" name="paid_amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" enterkeyhint="done" data-can-take-initial="<?= $canTakeInitialPayment ? '1' : '0' ?>" <?= $canTakeInitialPayment ? '' : 'disabled' ?>></div>
             </div>
             <div class="amount-tools">
-                <button class="link-button shortcut" type="button" id="payInFull">Pay in full</button>
+                <button class="link-button shortcut" type="button" id="payInFull" <?= $canTakeInitialPayment ? '' : 'hidden' ?>>Pay in full</button>
                 <p class="balance">Balance due <output id="remainingAmount" for="totalAmount paidAmount">₹0.00</output></p>
             </div>
             <div class="field"><label for="note">Note</label><input id="note" name="note" type="text" placeholder="Optional"></div>
@@ -569,6 +587,8 @@ $today = date('Y-m-d');
     var pendingAmountField = document.getElementById('pendingAmountField');
     var pendingAmount = document.getElementById('pendingAmount');
     var paidAmount = document.getElementById('paidAmount');
+    var paidAmountField = document.getElementById('paidAmountField');
+    var payInFull = document.getElementById('payInFull');
     var remainingAmount = document.getElementById('remainingAmount');
     var saveButton = document.getElementById('saveButton');
     var message = document.getElementById('message');
@@ -625,6 +645,8 @@ $today = date('Y-m-d');
         pendingAmountField.hidden = !isPending;
         pendingAmount.textContent = money(billAmount());
         paidAmount.required = isPending;
+        paidAmount.disabled = !isPending && paidAmount.dataset.canTakeInitial !== '1';
+        paidAmountField.hidden = payInFull.hidden = paidAmount.disabled;
         saveButton.disabled = !isPending && saveButton.dataset.canCreate === '0';
         paidAmount.min = isPending ? '0.01' : '0';
         if (isPending) paidAmount.max = billAmount().toFixed(2);
@@ -725,7 +747,7 @@ $today = date('Y-m-d');
         selectedCard.hidden = mode !== 'selected';
         newCustomerFields.hidden = mode !== 'new';
         newCustomerFields.disabled = mode !== 'new';
-        customerToggle.hidden = mode === 'selected';
+        customerToggle.hidden = customerToggle.dataset.canAdd !== '1' || mode === 'selected';
         customerToggle.textContent = mode === 'new' ? 'Find existing' : '+ New customer';
         customerToggle.setAttribute('aria-expanded', String(mode === 'new'));
         history.hidden = mode !== 'selected' || history.dataset.enabled !== '1';
@@ -761,6 +783,7 @@ $today = date('Y-m-d');
     }
 
     function startNewCustomer(query) {
+        if (customerToggle.dataset.canAdd !== '1') return;
         selectedCustomer = null;
         customerId.value = '';
         var isMobile = /^\+?[\d\s().-]+$/.test(query);
@@ -792,9 +815,13 @@ $today = date('Y-m-d');
     function renderCustomerResults(data, query) {
         var matches = data.customers || [];
         if (!matches.length) {
-            customerResults.appendChild(lookupOption('No match. Add as new customer', function () {
-                startNewCustomer(query);
-            }));
+            if (customerToggle.dataset.canAdd === '1') {
+                customerResults.appendChild(lookupOption('No match. Add as new customer', function () {
+                    startNewCustomer(query);
+                }));
+            } else {
+                customerResults.textContent = 'No customers found.';
+            }
             return;
         }
 
@@ -905,7 +932,7 @@ $today = date('Y-m-d');
         payingInFull = false;
         updateRemaining();
     });
-    document.getElementById('payInFull').addEventListener('click', function () {
+    payInFull.addEventListener('click', function () {
         if (!selectedBills.size && !totalAmount.checkValidity()) {
             totalAmount.reportValidity();
             totalAmount.focus();

@@ -26,13 +26,28 @@ if ($action === 'send_due_reminder' && array_key_exists('invoice_id', $_POST)) {
         exit;
     }
 }
-session_write_close();
+$customerId = filter_var($_POST['customer_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+if ($action === 'send_bulk_due_reminder') {
+    $job = $_SESSION['billing_due_reminder_job'] ?? [];
+    $token = $_POST['job'] ?? null;
+    if (!is_string($token) || !isset($job['token'], $job['remaining'][$customerId]) || !hash_equals($job['token'], $token)) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'This bulk reminder is no longer active.']);
+        exit;
+    }
+    unset($_SESSION['billing_due_reminder_job']['remaining'][$customerId]);
+    if (empty($_SESSION['billing_due_reminder_job']['remaining'])) {
+        unset($_SESSION['billing_due_reminder_job']);
+    }
+}
+if ($action !== 'due_reminder_recipients') {
+    session_write_close();
+}
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/send_whatsapp.php';
 
-if ($action === 'send_due_reminder') {
-    $customerId = isset($_POST['customer_id']) ? (int)$_POST['customer_id'] : 0;
+if ($action === 'send_due_reminder' || $action === 'send_bulk_due_reminder') {
     if ($customerId <= 0) {
         echo json_encode(['success' => false, 'message' => 'Invalid parameters']);
         exit;
@@ -148,8 +163,11 @@ if ($action === 'send_due_reminder') {
                     $customerIds[] = (int) $customer['id'];
                 }
             }
+            $jobToken = bin2hex(random_bytes(16));
+            $_SESSION['billing_due_reminder_job'] = ['token' => $jobToken, 'remaining' => array_fill_keys($customerIds, true)];
             echo json_encode([
                 'success' => true,
+                'job' => $jobToken,
                 'customer_ids' => $customerIds,
                 'skipped' => count($customers) - count($customerIds),
             ]);

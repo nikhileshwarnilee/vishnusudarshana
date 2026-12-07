@@ -1,120 +1,150 @@
 <?php
-require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
+require_once __DIR__ . '/includes/permissions.php';
 admin_enforce_mapped_permission('auto');
-require_once __DIR__ . '/includes/admin-auth.php';
-if (!isset($_SESSION['user_id']) || !vs_admin_is_super_admin()) {
-    header('Location: index.php');
-    exit;
+if (!vs_admin_is_super_admin()) {
+    vs_admin_permission_denied('Only the main administrator can assign permissions.');
 }
 require_once __DIR__ . '/../config/db.php';
-$user_id = isset($_GET['user_id']) ? (int)$_GET['user_id'] : 0;
-if (!$user_id) { die('Invalid user.'); }
 
-// Fetch user
-$stmt = $pdo->prepare('SELECT * FROM users WHERE id=?');
-$stmt->execute([$user_id]);
-$user = $stmt->fetch();
-if (!$user) { die('User not found.'); }
-
-// Fetch current permissions
-$perms = $pdo->prepare('SELECT menu, submenu, action FROM user_permissions WHERE user_id=?');
-$perms->execute([$user_id]);
-$permData = $perms->fetchAll(PDO::FETCH_ASSOC);
-$existingPerms = [];
-foreach ($permData as $p) {
-    $existingPerms[$p['menu']][$p['submenu']][$p['action']] = true;
-    if ($p['menu'] === 'CIF' && $p['submenu'] === 'Clients') {
-        $existingPerms['Reception']['Clients'][$p['action']] = true;
+$esc = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$userId = filter_var($_GET['user_id'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+$users = $pdo->query('SELECT id, name, email FROM users ORDER BY name, id')->fetchAll(PDO::FETCH_ASSOC);
+$user = null;
+foreach ($users as $candidate) {
+    if ((int) $candidate['id'] === $userId) {
+        $user = $candidate;
+        break;
     }
 }
+$locked = $user && vs_admin_is_super_admin_by_user($user);
+$error = '';
+$_SESSION['permission_editor_csrf'] ??= bin2hex(random_bytes(32));
+$csrf = $_SESSION['permission_editor_csrf'];
 
-// Save permissions
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $permissions = $_POST['perm'] ?? [];
-    $pdo->prepare('DELETE FROM user_permissions WHERE user_id=?')->execute([$user_id]);
-    if (!empty($permissions)) {
-        $permStmt = $pdo->prepare('INSERT INTO user_permissions (user_id, menu, submenu, action) VALUES (?, ?, ?, ?)');
-        foreach ($permissions as $menu => $subs) {
-            foreach ($subs as $submenu => $actions) {
-                foreach ($actions as $action => $val) {
-                    if ($val) $permStmt->execute([$user_id, $menu, $submenu, $action]);
-                }
-            }
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    $postedCsrf = $_POST['csrf_token'] ?? null;
+    $revision = $_POST['revision'] ?? null;
+    $decisions = $_POST['access'] ?? null;
+    if (!$user || $locked || !is_string($postedCsrf) || !hash_equals($csrf, $postedCsrf)) {
+        http_response_code(403);
+        $error = 'The form expired or this account cannot be changed. Reload the page.';
+    } elseif (!is_string($revision) || !is_array($decisions)) {
+        http_response_code(400);
+        $error = 'The permissions form was incomplete. Reload and try again.';
+    } else {
+        try {
+            vs_admin_save_permission_overrides($pdo, $userId, $decisions, $revision);
+            $_SESSION['permission_editor_saved_user'] = $userId;
+            header('Location: assign-permissions.php?user_id=' . $userId, true, 303);
+            exit;
+        } catch (DomainException $e) {
+            $error = $e->getMessage();
+        } catch (Throwable $e) {
+            error_log('Permission save failed: ' . get_class($e));
+            $error = 'Could not save permissions. The previous permissions are still active.';
         }
     }
-    if (function_exists('vs_admin_clear_permissions_cache')) {
-        vs_admin_clear_permissions_cache((int)$user_id);
-    }
-    header('Location: users.php');
-    exit;
 }
 
-include __DIR__ . '/includes/top-menu.php';
-include __DIR__ . '/includes/top-menu.php'; // for $menu
-
-// Always reload $menu from top-menu.php for up-to-date menu/submenu list
-$excludeMenus = include __DIR__ . '/permissions-exclude.php';
+$saved = $user && ($_SESSION['permission_editor_saved_user'] ?? null) === $userId;
+unset($_SESSION['permission_editor_saved_user']);
+$modules = [];
+$current = $user && !$locked ? vs_admin_permission_overrides($userId) : [];
+foreach (vs_admin_permission_catalog() as $route => $entry) {
+    $modules[$entry['module']][$entry['page']][$route] = $entry;
+}
+$actionCount = array_sum(array_map(static fn (array $page): int => count($page['actions']), vs_admin_permission_catalog()));
 ?>
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Assign Permissions</title>
-    <link rel="stylesheet" href="../assets/css/style.css">
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Marcellus&display=swap');
-        html,body{font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif!important;}
-        .permissions-card { margin: 32px auto; max-width: 700px; background: #fffbe7; border-radius: 12px; box-shadow: 0 2px 8px #e0bebe22; padding: 24px; }
-        .permissions-table th, .permissions-table td { border-bottom: 1px solid #f3caca; }
-        .permissions-table th { background: #f9eaea; color: #800000; font-weight: 700; }
-        .permissions-table tr:last-child td { border-bottom: none; }
-        .perm-check { display: inline-flex; align-items: center; cursor: pointer; }
-        .perm-check input[type="checkbox"] { accent-color: #800000; width: 18px; height: 18px; margin-right: 4px; }
-    </style>
+    <link rel="stylesheet" href="includes/permission-editor.css">
+    <script src="includes/permission-editor.js" defer></script>
 </head>
 <body>
-<div class="admin-container">
-    <h1>Assign Permissions to <?= htmlspecialchars($user['name']) ?> (<?= htmlspecialchars($user['email']) ?>)</h1>
-    <form method="post" class="permissions-card">
-        <table class="permissions-table" style="width:100%;border-collapse:collapse;">
-            <thead>
-                <tr>
-                    <th>Menu</th>
-                    <th>Submenu</th>
-                    <th>View</th>
-                    <th>Edit</th>
-                    <th>Delete</th>
-                </tr>
-            </thead>
-            <tbody>
-            <?php foreach ($menu as $menuLabel => $menuItem): ?>
-                <?php if (in_array($menuLabel, $excludeMenus)) continue; ?>
-                <?php if (isset($menuItem['submenu'])): foreach ($menuItem['submenu'] as $subLabel => $subUrl): ?>
-                    <tr>
-                        <td><?= htmlspecialchars($menuLabel) ?></td>
-                        <td><?= htmlspecialchars($subLabel) ?></td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][<?= $subLabel ?>][view]" value="1"<?= isset($existingPerms[$menuLabel][$subLabel]['view']) ? ' checked' : '' ?>><span></span></label></td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][<?= $subLabel ?>][edit]" value="1"<?= isset($existingPerms[$menuLabel][$subLabel]['edit']) ? ' checked' : '' ?>><span></span></label></td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][<?= $subLabel ?>][delete]" value="1"<?= isset($existingPerms[$menuLabel][$subLabel]['delete']) ? ' checked' : '' ?>><span></span></label></td>
-                    </tr>
-                <?php endforeach; else: ?>
-                    <tr>
-                        <td><?= htmlspecialchars($menuLabel) ?></td>
-                        <td>-</td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][main][view]" value="1"<?= isset($existingPerms[$menuLabel]['main']['view']) ? ' checked' : '' ?>><span></span></label></td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][main][edit]" value="1"<?= isset($existingPerms[$menuLabel]['main']['edit']) ? ' checked' : '' ?>><span></span></label></td>
-                        <td style="text-align:center;"><label class="perm-check"><input type="checkbox" name="perm[<?= $menuLabel ?>][main][delete]" value="1"<?= isset($existingPerms[$menuLabel]['main']['delete']) ? ' checked' : '' ?>><span></span></label></td>
-                    </tr>
-                <?php endif; ?>
+<?php require __DIR__ . '/includes/top-menu.php'; ?>
+<main class="permission-editor">
+    <header class="permission-header">
+        <div><h1>Assign Permissions</h1><p><?= $actionCount ?> controls across <?= count($modules) ?> admin modules</p></div>
+        <a class="permission-button" href="users.php">Back to Users</a>
+    </header>
+
+    <form method="get" class="permission-toolbar">
+        <label for="permissionAccount">Staff account</label>
+        <select id="permissionAccount" name="user_id" required>
+            <option value="">Select an account</option>
+            <?php foreach ($users as $candidate): ?>
+                <option value="<?= (int) $candidate['id'] ?>" <?= (int) $candidate['id'] === $userId ? 'selected' : '' ?>>
+                    <?= $esc($candidate['name'] . ' (' . $candidate['email'] . ')') ?>
+                </option>
             <?php endforeach; ?>
-            </tbody>
-        </table>
-        <div style="text-align:center;margin-top:24px;">
-            <button type="submit" class="btn-main">Save Permissions</button>
-            <a href="users.php" class="btn-main" style="background:#6c757d;">Back</a>
-        </div>
+        </select>
+        <button class="permission-button" type="submit">Open permissions</button>
     </form>
-</div>
+
+    <?php if ($error): ?><p class="permission-notice error" role="alert"><?= $esc($error) ?></p><?php endif; ?>
+    <?php if ($saved): ?><p class="permission-notice" role="status">Permissions saved for <?= $esc($user['name']) ?>.</p><?php endif; ?>
+
+    <?php if ($locked): ?>
+        <p class="permission-notice">The main administrator has full access, including user management and permission assignment.</p>
+    <?php elseif ($user): ?>
+        <form id="permissionEditorForm" method="post" action="assign-permissions.php?user_id=<?= $userId ?>">
+            <input type="hidden" name="csrf_token" value="<?= $esc($csrf) ?>">
+            <input type="hidden" name="revision" value="<?= $esc(vs_admin_permission_revision($current)) ?>">
+            <div class="permission-toolbar permission-filters">
+                <label for="permissionSearch">Search permissions</label>
+                <input id="permissionSearch" type="search" placeholder="Page, action or module">
+                <label for="permissionFilter">Show</label>
+                <select id="permissionFilter">
+                    <option value="all">All controls</option>
+                    <option value="overrides">Explicit decisions</option>
+                    <option value="allowed">Effective access</option>
+                    <option value="denied">Effective denial</option>
+                </select>
+            </div>
+            <p class="permission-help">Inherit uses the account's existing permissions. Allow or Block applies to that specific control. A workflow may need page access, its data lookups, and the action itself.</p>
+            <p id="permissionNoResults" class="permission-notice" hidden>No controls match your filters.</p>
+            <?php foreach ($modules as $module => $pages): ?>
+                <details class="permission-module" data-permission-module open>
+                    <summary><strong><?= $esc($module) ?></strong><span data-module-count></span></summary>
+                    <?php foreach ($pages as $page => $routes): ?>
+                        <section class="permission-section" data-permission-section>
+                            <h2><?= $esc($page === 'main' ? $module : $page) ?></h2>
+                            <?php foreach ($routes as $route => $entry): ?>
+                                <div class="permission-page" data-permission-page>
+                                    <header><h3><?= $esc($entry['title']) ?></h3><small><?= $esc($route) ?></small></header>
+                                    <?php foreach ($entry['actions'] as $name => $operation): ?>
+                                        <?php
+                                        $key = $route . '#' . $name;
+                                        $value = isset($current[$key]) ? ($current[$key] ? 'allow' : 'deny') : 'inherit';
+                                        $inherited = vs_admin_inherits_operation($userId, $route, $name);
+                                        ?>
+                                        <label class="permission-row" data-permission-row data-search="<?= $esc(implode(' ', [$module, $page, $entry['title'], $operation[0], $route])) ?>">
+                                            <span><?= $esc($operation[0]) ?></span>
+                                            <select name="access[<?= $esc($key) ?>]" data-inherited="<?= $inherited ? 'allow' : 'deny' ?>">
+                                                <option value="inherit" <?= $value === 'inherit' ? 'selected' : '' ?>>Inherit / <?= $inherited ? 'Allowed' : 'Blocked' ?></option>
+                                                <option value="allow" <?= $value === 'allow' ? 'selected' : '' ?>>Allow</option>
+                                                <option value="deny" <?= $value === 'deny' ? 'selected' : '' ?>>Block</option>
+                                            </select>
+                                        </label>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endforeach; ?>
+                        </section>
+                    <?php endforeach; ?>
+                </details>
+            <?php endforeach; ?>
+            <div class="permission-footer">
+                <span id="permissionChanges" aria-live="polite"></span>
+                <button class="permission-button primary" type="submit">Save permissions</button>
+            </div>
+        </form>
+    <?php elseif ($userId !== 0): ?>
+        <p class="permission-notice error">Staff account not found.</p>
+    <?php endif; ?>
+</main>
 </body>
 </html>
-

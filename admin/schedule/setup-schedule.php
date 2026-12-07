@@ -89,10 +89,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $msg = '<div style="color:#b30000;font-weight:600;margin-bottom:16px;">No assigned users found for this schedule.</div>';
             }
         }
-        if ($title && $start_date && $start_time && $end_time && count($assigned_user_ids) > 0) {
+        if (!isset($_POST['fix_id']) && $title && $start_date && $start_time && $end_time && count($assigned_user_ids) > 0) {
             $multi_assigned_user_id = json_encode(array_map('intval', $assigned_user_ids));
             $assigned_user_id = $assigned_user_ids[0]; // For compatibility, use first as main
-            if ($edit_id) {
+            if ($edit_id > 0) {
                 $stmt = $pdo->prepare("UPDATE admin_schedule SET title=?, description=?, schedule_date=?, end_date=?, start_time=?, end_time=?, status=?, assigned_user_id=?, multi_assigned_user_id=?, source_page=? WHERE id=?");
                 $stmt->execute([$title, $description, $start_date, $end_date, $start_time, $end_time, $status, $assigned_user_id, $multi_assigned_user_id, 'setup', $edit_id]);
                 // Redirect to avoid resubmission on refresh

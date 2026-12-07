@@ -1,6 +1,5 @@
 <?php
 require_once (is_file(__DIR__ . '/includes/permissions.php') ? __DIR__ . '/includes/permissions.php' : dirname(__DIR__) . '/includes/permissions.php');
-admin_enforce_mapped_permission('auto');
 require_once __DIR__ . '/includes/admin-auth.php';
 
 date_default_timezone_set('Asia/Kolkata');
@@ -19,6 +18,20 @@ if (vs_admin_is_super_admin()) {
 }
 
 require_once __DIR__ . '/../config/db.php';
+if (!vs_admin_can_access_route((int) $_SESSION['user_id'], 'staff-dashboard.php', 'view')) {
+    ?>
+    <!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Staff Home</title></head>
+    <body>
+    <?php require __DIR__ . '/includes/top-menu.php'; ?>
+    <main style="max-width:900px;margin:24px auto;padding:0 16px">
+        <h1>Staff Home</h1>
+        <p>Open one of your assigned pages from the admin menu.</p>
+    </main>
+    </body></html>
+    <?php
+    return;
+}
 require_once __DIR__ . '/includes/dashboard-data.php';
 
 $dashboardPageTitle = 'Staff Dashboard';

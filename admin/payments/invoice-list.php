@@ -4,13 +4,15 @@ admin_enforce_mapped_permission('view');
 require_once __DIR__ . '/../../config/db.php';
 
 $billingUserId = (int) $_SESSION['user_id'];
-$canViewInvoices = vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'view');
-$canViewDues = vs_admin_user_has_permission($billingUserId, 'Billing', 'Customer Dues', 'view');
-$canManageDues = $canViewDues && vs_admin_user_has_permission($billingUserId, 'Billing', 'Customer Dues', 'edit');
-$canEditInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'edit');
-$canDeleteInvoices = $canViewInvoices && vs_admin_user_has_permission($billingUserId, 'Billing', 'Invoices List', 'delete');
-$canViewPayments = vs_admin_user_has_permission($billingUserId, 'Billing', 'All Payments', 'view');
-$canCreateInvoice = vs_admin_user_has_permission($billingUserId, 'Billing', 'Create Invoice', 'view');
+$canViewInvoices = vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'invoices');
+$canViewDues = vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'dues');
+$canCollect = $canViewDues && vs_admin_can_access_route($billingUserId, 'payments/collect-payment.php', 'edit');
+$canMessage = $canViewDues && vs_admin_can_access_operation($billingUserId, 'payments/send_due_reminder.php', 'message');
+$canRemindAll = $canViewDues && vs_admin_can_access_operation($billingUserId, 'payments/send_due_reminder.php', 'bulk');
+$canEditInvoices = $canViewInvoices && vs_admin_can_access_route($billingUserId, 'payments/edit-invoice.php', 'edit');
+$canDeleteInvoices = $canViewInvoices && vs_admin_can_access_route($billingUserId, 'payments/delete-invoice.php', 'delete');
+$canViewPayments = vs_admin_can_access_route($billingUserId, 'payments/view-customer-payments.php', 'view');
+$canCreateInvoice = vs_admin_can_access_route($billingUserId, 'payments/create-invoice.php', 'view');
 $canEditCustomerMobile = vs_admin_can_access_route($billingUserId, 'payments/update_customer_mobile.php');
 
 $inlineInvoices = ($_GET['inline'] ?? '') === '1';
@@ -20,6 +22,8 @@ if ($inlineInvoices && !$canViewInvoices) {
 }
 
 $isDues = !$inlineInvoices && $canViewDues && (($_GET['view'] ?? '') === 'dues' || !$canViewInvoices);
+$canRemind = $canViewDues && vs_admin_can_access_operation($billingUserId, 'payments/send_due_reminder.php',
+    $isDues ? 'customer_reminder' : 'invoice_reminder');
 $view = $isDues ? 'dues' : 'invoices';
 $search = is_string($_GET['search'] ?? null) ? trim($_GET['search']) : '';
 $customerId = max(0, (int) ($_GET['customer_id'] ?? 0));
@@ -157,7 +161,7 @@ if (!$inlineInvoices) {
                 <?php endif; ?>
                 <?php if ($canViewDues): ?><a href="<?= $esc($billingUrl(['view' => 'dues', 'status' => 'pending'])) ?>" <?= $isDues ? 'aria-current="page"' : '' ?>>Customer dues</a><?php endif; ?>
             </nav>
-            <?php if ($isDues && $canManageDues): ?><button type="button" class="billing-button" data-billing-action="remind-all">Send WhatsApp reminders to all with dues</button><?php endif; ?>
+            <?php if ($isDues && $canRemindAll): ?><button type="button" class="billing-button" data-billing-action="remind-all">Send WhatsApp reminders to all with dues</button><?php endif; ?>
         </div>
         <?php if ($isDues && $canViewInvoices): ?>
             <div id="billingInvoicePanel" class="billing-invoice-panel" data-invoice-url="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all', 'inline' => 1])) ?>" hidden></div>
@@ -227,12 +231,10 @@ if (!$inlineInvoices) {
                             <td data-label="Balance" class="number"><span class="billing-balance <?= $balance > 0 ? 'has-due' : '' ?>"><?= $money($balance) ?></span></td>
                             <td data-label="Actions">
                                 <div class="billing-row-actions" data-customer-id="<?= $billCustomerId ?>" data-customer-name="<?= $esc($billName) ?>" data-invoice-id="<?= $billId ?>" data-balance="<?= number_format($balance, 2, '.', '') ?>">
-                                    <?php if ($canManageDues && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button primary small" data-billing-action="collect">Collect</button><?php endif; ?>
+                                    <?php if ($canCollect && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button primary small" data-billing-action="collect">Collect</button><?php endif; ?>
                                     <?php if (!$isDues): ?><a class="billing-button small" href="view-invoice.php?id=<?= $billId ?>">View</a><?php endif; ?>
-                                    <?php if ($canManageDues && $billCustomerId > 0): ?>
-                                        <?php if ($balance > 0): ?><button type="button" class="billing-button small" data-billing-action="remind" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>><?= $isDues ? 'Send dues reminder' : 'Send invoice reminder' ?></button><?php endif; ?>
-                                        <button type="button" class="billing-button small" data-billing-action="message" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>>Custom WhatsApp message</button>
-                                    <?php endif; ?>
+                                    <?php if ($canRemind && $balance > 0 && $billCustomerId > 0): ?><button type="button" class="billing-button small" data-billing-action="remind" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>><?= $isDues ? 'Send dues reminder' : 'Send invoice reminder' ?></button><?php endif; ?>
+                                    <?php if ($canMessage && $billCustomerId > 0): ?><button type="button" class="billing-button small" data-billing-action="message" data-mobile-required <?= $mobile === '' ? 'hidden' : '' ?>>Custom WhatsApp message</button><?php endif; ?>
                                     <?php if ($canEditRowMobile || ($billCustomerId > 0 && $canViewPayments) || (!$isDues && $canViewInvoices)): ?>
                                         <details class="billing-more">
                                             <summary class="billing-button small">More</summary>
@@ -273,7 +275,7 @@ if (!$inlineInvoices) {
 
     <?php if ($canEditCustomerMobile) require __DIR__ . '/customer-mobile-dialog.php'; ?>
 
-    <?php if ($canManageDues): ?>
+    <?php if ($canCollect || $canMessage): ?>
     <dialog id="billingDialog" class="billing-dialog" aria-labelledby="billingDialogTitle">
         <form id="billingActionForm">
             <header class="billing-dialog-header">

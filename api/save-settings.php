@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/../admin/includes/permissions.php';
+vs_admin_enforce_route_permission('api/save-settings.php', 'edit');
 require_once __DIR__ . '/../config/db.php';
 
 header('Content-Type: application/json; charset=UTF-8');

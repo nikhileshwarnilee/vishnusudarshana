@@ -368,8 +368,8 @@ if (
 ) {
     $vsCurrentRoute = vs_admin_current_route();
     $vsCurrentUserId = (int)$_SESSION['user_id'];
-    $vsCanEditCurrentRoute = vs_admin_can_access_route($vsCurrentUserId, $vsCurrentRoute, 'edit');
-    $vsCanDeleteCurrentRoute = vs_admin_can_access_route($vsCurrentUserId, $vsCurrentRoute, 'delete');
+    $vsCanEditCurrentRoute = vs_admin_section_has_action($vsCurrentUserId, $vsCurrentRoute, 'edit');
+    $vsCanDeleteCurrentRoute = vs_admin_section_has_action($vsCurrentUserId, $vsCurrentRoute, 'delete');
 }
 
 // --- Permission filtering ---
@@ -421,7 +421,7 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
         if ($menuLabel === 'Dashboard') {
             // Dashboard is a main menu, treat as 'main' permission
             $menu[$menuLabel]['url'] = $baseUrl . '/admin/staff-dashboard.php';
-            if (empty($allowed['Dashboard']['main'])) {
+            if (!vs_admin_can_access_route((int) $user_id, 'staff-dashboard.php', 'view')) {
                 unset($menu[$menuLabel]);
                 continue;
             }
@@ -446,6 +446,16 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
                         }
                     }
                 }
+                $subPath = (string) parse_url($subUrl, PHP_URL_PATH);
+                $subRoute = substr($subPath, strpos($subPath, '/admin/') + strlen('/admin/'));
+                if ($subRoute === 'payments/invoice-list.php') {
+                    $isAllowedSubmenu = vs_admin_can_access_operation((int) $user_id, $subRoute,
+                        $subLabel === 'Customer Dues' ? 'dues' : 'invoices');
+                } elseif ($subRoute === 'users.php') {
+                    $isAllowedSubmenu = false;
+                } elseif (isset(vs_admin_permission_catalog()[$subRoute])) {
+                    $isAllowedSubmenu = vs_admin_can_access_route((int) $user_id, $subRoute, 'view');
+                }
                 if (!$isAllowedSubmenu) {
                     unset($menuItem['submenu'][$subLabel]);
                 }
@@ -464,11 +474,12 @@ if (isset($_SESSION['user_id']) && !vs_admin_is_super_admin()) {
 
 // Keep permission entries separate from the displayed navigation.
 $navigationMenu = $menu;
-if (isset($navigationMenu['Reception']['submenu']['Clients'])) {
+if (isset($navigationMenu['Reception']['submenu']['Clients'])
+    && vs_admin_can_access_route((int) ($_SESSION['user_id'] ?? 0), 'crm/customerdatabase.php', 'view')) {
     $navigationMenu['Reception']['submenu']['Customer Database'] = $baseUrl . '/admin/crm/customerdatabase.php';
-    unset($navigationMenu['Reception']['submenu']['Clients']);
 }
 unset(
+    $navigationMenu['Reception']['submenu']['Clients'],
     $navigationMenu['Reception']['submenu']['Closed Visitors Log'],
     $navigationMenu['Reception']['submenu']['Closed Vastu Visits']
 );

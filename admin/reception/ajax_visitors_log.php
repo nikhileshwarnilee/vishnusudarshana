@@ -57,7 +57,7 @@ switch ($action) {
 
         // Optional search (future-proof, not yet in UI)
         $search = trim($_POST['search'] ?? '');
-        $status = isset($_POST['status']) ? trim($_POST['status']) : '';
+        $status = strtolower(trim((string) ($_POST['status'] ?? ''))) === 'closed' ? 'closed' : 'open';
         $where = [];
         $params = [];
         if ($search !== '') {
