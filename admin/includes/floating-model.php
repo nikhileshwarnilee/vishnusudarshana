@@ -434,7 +434,11 @@ $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
         const meta = document.createElement('div');
         meta.className = 'vs-token-widget-meta';
         const status = normalizeStatus(token.status);
-        meta.textContent = escapeText(token.location || '') + ' · ' + (currentTokenIndex + 1) + '/' + currentTokens.length + (status === 'called' ? ' · Called' : '');
+        const silentCall = Number(token.silent_call) === 1;
+        meta.textContent = escapeText(token.location || '') + ' · ' + (currentTokenIndex + 1) + '/' + currentTokens.length;
+        if (status === 'called') {
+            meta.textContent += silentCall ? ' · Called silently' : ' · Called';
+        }
         details.appendChild(tokenNo);
         details.appendChild(name);
         details.appendChild(meta);
@@ -458,8 +462,8 @@ $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
                     runAction(config.endpoints.present, token.id, 'present');
                 }));
             } else {
-                actions.appendChild(makeActionButton('Call', 'vs-token-call-btn', function () {
-                    runAction(config.endpoints.call, token.id, 'call');
+                actions.appendChild(makeActionButton(silentCall ? 'Silent Call' : 'Call', 'vs-token-call-btn', function () {
+                    runAction(config.endpoints.call, token.id, 'call', silentCall);
                 }));
             }
             actions.appendChild(makeActionButton('Skip', 'vs-token-skip-btn', function () {
@@ -538,14 +542,14 @@ $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
             });
     }
 
-    function runAction(url, id, actionName) {
+    function runAction(url, id, actionName, silentCall) {
         if (!id) return;
         setButtonsBusy(true);
         fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
             credentials: 'same-origin',
-            body: 'id=' + encodeURIComponent(id)
+            body: 'id=' + encodeURIComponent(id) + (actionName === 'call' ? '&expected_silent=' + Number(silentCall) : '')
         })
             .then(function (res) { return res.json(); })
             .then(function (data) {

@@ -99,6 +99,8 @@ function vs_admin_permission_catalog(): array
     $operations = [
         'token-management/booked-tokens.php' => [
             'settings' => ['Edit reminder settings and audience', 'edit', ['P:reminders_enabled']],
+            'silent_call' => ['Turn automatic Silent Call on or off', 'edit', ['P:silent_call_enabled']],
+            'office_waiting' => ['Tick or untick people waiting in the office', 'edit', ['P:office_waiting']],
         ],
         'token-management/completed-tokens.php' => [
             'delete_all' => ['Delete all completed bookings', 'delete', ['P:action=delete_all']],

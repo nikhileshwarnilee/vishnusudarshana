@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../helpers/token_queue.php';
 
 header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -47,14 +48,14 @@ function to_devanagari_number($value)
     ]);
 }
 
-function fetch_city_snapshot(PDO $pdo, $date, $city)
+function fetch_city_snapshot(PDO $pdo, $date, $city, bool $silentCallEnabled)
 {
     $completedStmt = $pdo->prepare(
         "SELECT id, token_no, updated_at
          FROM token_bookings
          WHERE token_date = ?
            AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-           AND status = 'completed'
+           AND silent_call = 0 AND status = 'completed'
            AND updated_at IS NOT NULL
          ORDER BY updated_at ASC, id ASC"
     );
@@ -83,7 +84,7 @@ function fetch_city_snapshot(PDO $pdo, $date, $city)
          FROM token_bookings
          WHERE token_date = ?
            AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-           AND status = 'called'
+           AND silent_call = 0 AND status = 'called'
            AND updated_at IS NOT NULL
          ORDER BY updated_at DESC, id DESC
          LIMIT 1"
@@ -96,11 +97,12 @@ function fetch_city_snapshot(PDO $pdo, $date, $city)
          FROM token_bookings
          WHERE token_date = ?
            AND LOWER(TRIM(location)) = LOWER(TRIM(?))
+           AND (silent_call = 0 OR (? = 0 AND (status IS NULL OR status != 'called')))
            AND (status IS NULL OR (status != 'completed' AND status != 'skip'))
          ORDER BY CAST(token_no AS UNSIGNED) ASC
          LIMIT 1"
     );
-    $pendingStmt->execute([$date, $city]);
+    $pendingStmt->execute([$date, $city, (int) $silentCallEnabled]);
     $pending = $pendingStmt->fetch(PDO::FETCH_ASSOC);
 
     if ($pending && isset($pending['token_no'])) {
@@ -144,7 +146,7 @@ function fetch_latest_announcement_cursor(PDO $pdo, $date, array $cities)
         "SELECT id, updated_at
          FROM token_bookings
          WHERE token_date = ?
-           AND status = 'completed'
+           AND silent_call = 0 AND status = 'completed'
            AND updated_at IS NOT NULL
            AND LOWER(TRIM(location)) IN ($sql)
          ORDER BY updated_at DESC, id DESC
@@ -175,7 +177,7 @@ function fetch_announcement_events(PDO $pdo, $date, array $cities, $sinceUpdated
         "SELECT id, LOWER(TRIM(location)) AS city, token_no, updated_at
          FROM token_bookings
          WHERE token_date = ?
-           AND status = 'completed'
+           AND silent_call = 0 AND status = 'completed'
            AND updated_at IS NOT NULL
            AND LOWER(TRIM(location)) IN ($sql)
            AND (
@@ -199,6 +201,8 @@ function fetch_announcement_events(PDO $pdo, $date, array $cities, $sinceUpdated
     return $events;
 }
 
+ensureTokenQueueColumns($pdo);
+$silentCallEnabled = tokenSilentCallEnabled($pdo);
 $date = date('Y-m-d');
 $cities = ['solapur', 'hyderabad'];
 $sinceUpdatedAt = normalize_cursor_timestamp($_GET['announcement_since'] ?? null);
@@ -215,7 +219,7 @@ $result = [
 ];
 
 foreach ($cities as $city) {
-    $result['cities'][$city] = fetch_city_snapshot($pdo, $date, $city);
+    $result['cities'][$city] = fetch_city_snapshot($pdo, $date, $city, $silentCallEnabled);
 }
 
 $result['announcement']['events'] = fetch_announcement_events($pdo, $date, $cities, $sinceUpdatedAt, $sinceId);

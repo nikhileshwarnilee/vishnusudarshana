@@ -4,9 +4,12 @@ $isSettingsPost = $_SERVER['REQUEST_METHOD'] === 'POST';
 admin_enforce_mapped_permission($isSettingsPost ? 'edit' : 'auto');
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../helpers/token_reminders.php';
+require_once __DIR__ . '/../../helpers/token_queue.php';
+require_once __DIR__ . '/../../helpers/token_office.php';
 
 $reminderUserId = (int) $_SESSION['user_id'];
 $canEditReminders = vs_admin_can_access_operation($reminderUserId, 'token-management/booked-tokens.php', 'settings');
+$canEditSilentCall = vs_admin_can_access_operation($reminderUserId, 'token-management/booked-tokens.php', 'silent_call');
 $canSendReminders = vs_admin_can_access_route($reminderUserId, 'token-management/send-token-start-reminder.php', 'edit');
 $canDeleteOldBookings = vs_admin_can_access_route($reminderUserId, 'token-management/delete-old-bookings.php', 'delete');
 $canRevertBooking = vs_admin_can_access_route($reminderUserId, 'token-management/revert-booking.php', 'edit');
@@ -17,19 +20,107 @@ $canCompleteBooking = vs_admin_can_access_route($reminderUserId, 'token-manageme
 $canDeleteBooking = vs_admin_can_access_route($reminderUserId, 'token-management/delete-booking.php', 'delete');
 $settingsMessage = $_SESSION['token_reminder_settings_message'] ?? '';
 unset($_SESSION['token_reminder_settings_message']);
+$silentCallMessage = $_SESSION['token_silent_call_message'] ?? '';
+unset($_SESSION['token_silent_call_message']);
 
-if ($canEditReminders || $canSendReminders) {
-    $_SESSION['token_reminder_settings_csrf'] ??= bin2hex(random_bytes(32));
+$_SESSION['token_reminder_settings_csrf'] ??= bin2hex(random_bytes(32));
+$isOfficeAdmin = vs_admin_is_super_admin();
+$officeMessage = $_SESSION['token_office_message'] ?? '';
+unset($_SESSION['token_office_message']);
+$officePost = $isSettingsPost && isset($_POST['office_waiting']);
+$officeSettingsPost = $isSettingsPost && isset($_POST['office_enabled']);
+$csrf = $_POST['csrf_token'] ?? '';
+$validCsrf = is_string($csrf) && hash_equals($_SESSION['token_reminder_settings_csrf'], $csrf);
+
+if ($officeSettingsPost) {
+    $audience = $_POST['office_audience'] ?? '';
+    if (!$isOfficeAdmin || !$validCsrf) {
+        vs_admin_permission_denied('Unable to change office tracking. Refresh the page and try again.');
+    }
+    if (!in_array($_POST['office_enabled'], ['0', '1'], true) || !is_string($audience) || !isset(TOKEN_OFFICE_AUDIENCES[$audience])) {
+        http_response_code(400);
+        $officeMessage = 'Choose On or Off and who can see the In office column.';
+    } else {
+        try {
+            saveTokenOfficeSettings($pdo, $_POST['office_enabled'] === '1', $audience);
+            $_SESSION['token_office_message'] = 'Office tracking settings saved.';
+            header('Location: booked-tokens.php', true, 303);
+            exit;
+        } catch (PDOException $e) {
+            error_log('Office settings: ' . $e->getMessage());
+            $officeMessage = 'Unable to save office tracking settings.';
+        }
+    }
 }
 
-if ($isSettingsPost) {
-    $csrf = $_POST['csrf_token'] ?? '';
+$showOffice = false;
+$officeSettings = null;
+try {
+    $officeSettings = tokenOfficeSettings($pdo);
+    $showOffice = $officeSettings['enabled']
+        && in_array($officeSettings['audience'], ['both', $isOfficeAdmin ? 'admin' : 'staff'], true)
+        && vs_admin_can_access_operation($reminderUserId, 'token-management/booked-tokens.php', 'view');
+    if ($showOffice) {
+        ensureTokenOfficeColumn($pdo);
+    }
+} catch (Throwable $e) {
+    error_log('Office tracking: ' . $e->getMessage());
+    $showOffice = false;
+    $officeMessage = 'Office tracking is unavailable. Refresh the page and try again.';
+}
+$canTickOffice = $showOffice && vs_admin_can_access_operation($reminderUserId, 'token-management/booked-tokens.php', 'office_waiting');
+
+if ($officePost) {
+    header('Content-Type: application/json; charset=UTF-8');
+    $id = filter_var($_POST['booking_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$canTickOffice || !$validCsrf) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Office tracking is unavailable for this account. Refresh the page.']);
+    } elseif (!$id || !in_array($_POST['office_waiting'], ['0', '1'], true)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Invalid booking or checkbox value.']);
+    } else {
+        try {
+            $saved = setTokenInOffice($pdo, $id, $_POST['office_waiting'] === '1');
+            if (!$saved) {
+                http_response_code(409);
+            }
+            echo json_encode(['success' => $saved, 'message' => $saved ? 'Saved.' : 'This booking changed. Refresh the list to see its current status.']);
+        } catch (PDOException $e) {
+            error_log('Save office status: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Unable to save the office status.']);
+        }
+    }
+    exit;
+}
+
+if (!$officeSettingsPost && $isSettingsPost && isset($_POST['silent_call_enabled'])) {
+    $value = $_POST['silent_call_enabled'];
+    if (!$canEditSilentCall || !$validCsrf) {
+        http_response_code(403);
+        $silentCallMessage = 'Unable to save Silent Call. Refresh the page and try again.';
+    } elseif (!in_array($value, ['0', '1'], true)) {
+        http_response_code(400);
+        $silentCallMessage = 'Choose On or Off for Silent Call.';
+    } else {
+        try {
+            saveTokenSilentCallEnabled($pdo, $value === '1');
+            $_SESSION['token_silent_call_message'] = 'Silent Call is now ' . ($value === '1' ? 'on.' : 'off.');
+            header('Location: booked-tokens.php', true, 303);
+            exit;
+        } catch (PDOException $e) {
+            error_log('Unable to save Silent Call: ' . $e->getMessage());
+            $silentCallMessage = 'Unable to save the Silent Call setting.';
+        }
+    }
+} elseif (!$officeSettingsPost && $isSettingsPost) {
     $enabled = $_POST['reminders_enabled'] ?? '';
     $timeSource = $_POST['reminder_time_source'] ?? '';
     $startScope = $_POST['reminder_start_scope'] ?? '';
     $startLimit = filter_var($_POST['reminder_start_limit'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
-    if (!is_string($csrf) || !hash_equals($_SESSION['token_reminder_settings_csrf'], $csrf)) {
+    if (!$canEditReminders || !$validCsrf) {
         http_response_code(403);
         $settingsMessage = 'The form expired. Refresh the page and try again.';
     } elseif (!in_array($enabled, ['0', '1'], true) || !in_array($timeSource, ['queue', 'printed'], true)) {
@@ -60,6 +151,15 @@ try {
     error_log('Unable to load token reminder settings: ' . $e->getMessage());
     $reminderSettings = ['enabled' => false, 'time_source' => 'queue', 'start_scope' => 'all', 'start_limit' => TOKEN_REMINDER_DEFAULT_LIMIT];
     $settingsMessage = 'Unable to load WhatsApp reminder settings.';
+}
+
+try {
+    $silentCallEnabled = tokenSilentCallEnabled($pdo);
+} catch (PDOException $e) {
+    error_log('Unable to load Silent Call: ' . $e->getMessage());
+    $silentCallEnabled = true;
+    $canEditSilentCall = false;
+    $silentCallMessage = 'Unable to load the Silent Call setting. Refresh the page and try again.';
 }
 
 // Utility function for time formatting
@@ -226,6 +326,56 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         .reminder-settings-message {
             margin: 10px 0 0;
         }
+        .silent-call-settings {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .silent-call-settings .group-title {
+            flex: 1 1 360px;
+            display: block;
+            margin: 0;
+        }
+        .silent-call-settings p {
+            margin: 4px 0 0;
+            font-size: 0.92em;
+            color: #555;
+        }
+        .silent-call-settings label {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-weight: 600;
+        }
+        .silent-call-settings input { accent-color: #800000; }
+        .office-settings select, .office-tools button {
+            font: inherit;
+            border: 1px solid #decaca;
+            border-radius: 7px;
+            background: #fff;
+            padding: 7px 10px;
+            color: #582323;
+        }
+        .office-tools {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 0 10px;
+            font-size: .88em;
+        }
+        .office-tools button { cursor: pointer; font-weight: 600; }
+        .office-tools button[aria-pressed="true"] { background: #800000; border-color: #800000; color: white; }
+        .office-tools .office-refresh { margin-left: auto; }
+        .office-tools .office-hint { color: #655858; margin: 0 4px; }
+        .office-check { display: inline-flex; gap: 5px; align-items: center; min-height: 28px; cursor: pointer; }
+        .office-check input { width: 19px; height: 19px; accent-color: #217a35; margin: 0; cursor: pointer; }
+        .office-check input:disabled { cursor: default; }
+        .office-check span { font-size: .9em; color: #88470a; }
+        .office-check input:checked + span { color: #176b33; font-weight: 600; }
+        .office-phone { color: #0056b3; text-underline-offset: 2px; }
+        .office-empty { margin: 12px 0; color: #655858; }
         .group-meta {
             color: #6b5b00;
             font-weight: 600;
@@ -354,6 +504,49 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 </div>
             </div>
         </div>
+        <?php if ($isOfficeAdmin): ?>
+        <section class="booking-table-group" aria-labelledby="officeTitle">
+            <?php if ($officeSettings !== null): ?>
+            <form method="post" action="booked-tokens.php" class="silent-call-settings office-settings" aria-labelledby="officeTitle">
+                <div class="group-title">
+                    <h3 id="officeTitle">Office waiting list</h3>
+                    <p>Tick people when they arrive. Untick them if they leave. Turning this off hides the column and keeps saved ticks.</p>
+                </div>
+                <label><input type="radio" name="office_enabled" value="1" <?= $officeSettings['enabled'] ? 'checked' : '' ?>> On</label>
+                <label><input type="radio" name="office_enabled" value="0" <?= !$officeSettings['enabled'] ? 'checked' : '' ?>> Off</label>
+                <label>Show to
+                    <select name="office_audience">
+                        <?php foreach (TOKEN_OFFICE_AUDIENCES as $value => $label): ?>
+                            <option value="<?= $value ?>" <?= $officeSettings['audience'] === $value ? 'selected' : '' ?>><?= $label ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                <button type="submit" class="action-link">Save Office Settings</button>
+            </form>
+            <?php endif; ?>
+            <?php if ($officeMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($officeMessage) ?></p>
+            <?php endif; ?>
+        </section>
+        <?php endif; ?>
+        <section class="booking-table-group" aria-labelledby="silentCallTitle">
+            <form method="post" action="booked-tokens.php" class="silent-call-settings" aria-labelledby="silentCallTitle" aria-describedby="silentCallHelp">
+                <div class="group-title">
+                    <h3 id="silentCallTitle">Automatic Silent Call</h3>
+                    <p id="silentCallHelp">When on, calling a skipped token after the queue has moved ahead keeps the TV unchanged and skips the bell. Applies to new calls in all cities.</p>
+                </div>
+                <label><input type="radio" name="silent_call_enabled" value="1" <?= $silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> On</label>
+                <label><input type="radio" name="silent_call_enabled" value="0" <?= !$silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> Off</label>
+                <?php if ($canEditSilentCall): ?>
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                    <button type="submit" class="action-link">Save Silent Call</button>
+                <?php endif; ?>
+            </form>
+            <?php if ($silentCallMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($silentCallMessage) ?></p>
+            <?php endif; ?>
+        </section>
         <section class="booking-table-group" aria-labelledby="reminderSettingsTitle">
             <div class="group-title">
                 <h3 id="reminderSettingsTitle">WhatsApp Reminder Settings</h3>
@@ -462,7 +655,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 }
             }
     ?>
-    <div class="booking-table-group" data-city="<?= htmlspecialchars($city) ?>">
+    <div class="booking-table-group" data-city="<?= htmlspecialchars($city) ?>" data-date="<?= htmlspecialchars($date) ?>">
         <div class="group-title">
             <h3>
                 <?= htmlspecialchars($date) ?>
@@ -481,11 +674,22 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 <button type="button" class="start-btn" data-date="<?= htmlspecialchars($date) ?>" data-city="<?= htmlspecialchars($city) ?>" <?= $canSendReminder ? '' : 'disabled' ?>><?= $sendReminderLabel ?></button>
             <?php endif; ?>
         </div>
+        <?php if ($showOffice): ?>
+        <div class="office-tools" role="group" aria-label="Office waiting list for <?= htmlspecialchars($city . ' ' . $date) ?>">
+            <button type="button" data-office-filter="all" aria-pressed="true">All (<?= count($cityBookings) ?>)</button>
+            <button type="button" data-office-filter="waiting" aria-pressed="false">Waiting (<span data-count="waiting"></span>)</button>
+            <button type="button" data-office-filter="phone" aria-pressed="false">To phone (<span data-count="phone"></span>)</button>
+            <span class="office-hint">To phone includes unchecked, unfinished bookings, even if skipped.</span>
+            <button type="button" class="office-refresh">Refresh list</button>
+        </div>
+        <p class="office-empty" hidden>No bookings match this filter.</p>
+        <?php endif; ?>
         <div class="table-wrap">
         <table class="bookedTokensTable">
             <thead>
                 <tr>
                     <th>Token No</th>
+                    <?php if ($showOffice): ?><th scope="col">In office</th><?php endif; ?>
                     <th>Location</th>
                     <th>Name</th>
                     <th>Mobile</th>
@@ -499,16 +703,40 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             </thead>
             <tbody>
                 <?php $rowIndex = 0; foreach ($cityBookings as $b): ?>
-                <?php $bookingStatus = strtolower(trim((string)($b['status'] ?? ''))); ?>
+                <?php
+                $bookingStatus = strtolower(trim((string)($b['status'] ?? '')));
+                $silentCall = isSilentTokenCall($b, $silentCallEnabled);
+                ?>
                 <tr class="<?= $bookingStatus === 'called' ? 'called-row' : '' ?>">
-                    <td class="token-no"><?= htmlspecialchars($b['token_no']) ?><?php if ($bookingStatus === 'called'): ?><span class="called-badge">Called</span><?php endif; ?></td>
+                    <td class="token-no"><?= htmlspecialchars($b['token_no']) ?><?php if ($bookingStatus === 'called'): ?><span class="called-badge"><?= $silentCall ? 'Called silently' : 'Called' ?></span><?php endif; ?></td>
+                    <?php if ($showOffice): ?>
+                    <td>
+                        <?php if ($bookingStatus === 'completed'): ?>
+                            Completed
+                        <?php else: ?>
+                            <label class="office-check">
+                                <input type="checkbox" data-office-id="<?= (int) $b['id'] ?>" autocomplete="off"
+                                    aria-label="In office, token <?= htmlspecialchars($b['token_no'] . ', ' . $b['name']) ?>"
+                                    <?= !empty($b['in_office']) ? 'checked' : '' ?> <?= $canTickOffice ? '' : 'disabled' ?>>
+                                <span><?= $b['in_office'] === null ? '' : ($b['in_office'] ? 'Waiting' : 'Left') ?></span>
+                            </label>
+                        <?php endif; ?>
+                    </td>
+                    <?php endif; ?>
                     <td><?= htmlspecialchars($b['location']) ?></td>
                     <td>
                         <a href="../cif/index.php?prefill_name=<?= rawurlencode($b['name']) ?>" style="color:#0056b3;text-decoration:underline;">
                             <?= htmlspecialchars($b['name']) ?>
                         </a>
                     </td>
-                    <td><?= htmlspecialchars(vs_format_mobile_for_display($b['mobile'] ?? '')) ?></td>
+                    <?php $mobileDisplay = vs_format_mobile_for_display($b['mobile'] ?? ''); ?>
+                    <td>
+                        <?php if ($showOffice && preg_match('/^\+[0-9]{8,15}$/D', $mobileDisplay)): ?>
+                            <a class="office-phone" href="tel:<?= htmlspecialchars($mobileDisplay) ?>"><?= htmlspecialchars($mobileDisplay) ?></a>
+                        <?php else: ?>
+                            <?= htmlspecialchars($mobileDisplay) ?>
+                        <?php endif; ?>
+                    </td>
                     <td><?= htmlspecialchars(formatTime12($b['service_time'])) ?></td>
                     <td>
                         <?php
@@ -602,7 +830,10 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                             <?php if ($canCompleteBooking): ?><button class="present-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Present</button><?php endif; ?>
                             <?php if ($canSkipBooking): ?><button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button><?php endif; ?>
                         <?php else: ?>
-                            <?php if ($canCallBooking): ?><button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Call</button><?php endif; ?>
+                            <?php if ($canCallBooking): ?>
+                                <button class="call-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>" data-silent="<?= (int) $silentCall ?>"
+                                    <?= $silentCall ? 'title="Call without changing the TV display or ringing the bell"' : '' ?>><?= $silentCall ? 'Silent Call' : 'Call' ?></button>
+                            <?php endif; ?>
                             <?php if ($canSkipBooking): ?><button class="skip-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Skip</button><?php endif; ?>
                         <?php endif; ?>
                         <?php if ($canDeleteBooking): ?><button class="delete-btn" data-booking-id="<?= htmlspecialchars($b['id']) ?>">Delete</button><?php endif; ?>
@@ -630,6 +861,81 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         var reminderCsrf = <?= json_encode($_SESSION['token_reminder_settings_csrf'] ?? '') ?>;
         var isRefreshing = false;
         var sendingReminders = false;
+        var officeFilters = new Map();
+
+        function updateOfficeList(group, filter) {
+            var key = group.dataset.date + '/' + group.dataset.city;
+            if (filter) officeFilters.set(key, filter);
+            filter = officeFilters.get(key) || 'all';
+            var counts = {waiting: 0, phone: 0};
+            group.querySelectorAll('tbody tr').forEach(function(row) {
+                var checkbox = row.querySelector('[data-office-id]');
+                var state = checkbox ? (checkbox.checked ? 'waiting' : 'phone') : 'completed';
+                if (checkbox) counts[state]++;
+                row.hidden = filter !== 'all' && state !== filter;
+            });
+            group.querySelectorAll('[data-office-filter]').forEach(function(button) {
+                button.setAttribute('aria-pressed', String(button.dataset.officeFilter === filter));
+            });
+            group.querySelectorAll('[data-count]').forEach(function(label) {
+                label.textContent = counts[label.dataset.count];
+            });
+            group.querySelector('.office-empty').hidden = filter === 'all' || counts[filter] > 0;
+        }
+
+        function updateOfficeLists() {
+            tokenGroups.querySelectorAll('.office-tools').forEach(function(tools) {
+                updateOfficeList(tools.closest('.booking-table-group'));
+            });
+        }
+
+        tokenGroups.addEventListener('click', function(event) {
+            var button = event.target.closest('[data-office-filter], .office-refresh');
+            if (!button) return;
+            if (button.dataset.officeFilter) {
+                updateOfficeList(button.closest('.booking-table-group'), button.dataset.officeFilter);
+            } else {
+                setButtonBusy(button, true, 'Refreshing...');
+                refreshBookedTokens().catch(function(error) {
+                    alert(error.message);
+                }).finally(function() { setButtonBusy(button, false); });
+            }
+        });
+
+        tokenGroups.addEventListener('change', async function(event) {
+            var box = event.target;
+            if (!box.matches('[data-office-id]')) return;
+            var waiting = box.checked;
+            box.disabled = true;
+            try {
+                var response = await fetch('booked-tokens.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {'Accept': 'application/json'},
+                    body: new URLSearchParams({
+                        booking_id: box.dataset.officeId,
+                        office_waiting: waiting ? '1' : '0',
+                        csrf_token: reminderCsrf
+                    })
+                });
+                var result = await response.json().catch(function() { return null; });
+                if (!response.ok || !result || !result.success) {
+                    throw new Error((result && result.message) || 'Could not save the office status. Refresh the list.');
+                }
+                if (!box.isConnected) {
+                    await refreshBookedTokens();
+                    return;
+                }
+                box.nextElementSibling.textContent = waiting ? 'Waiting' : 'Left';
+                updateOfficeList(box.closest('.booking-table-group'));
+            } catch (error) {
+                box.checked = !waiting;
+                alert(error.message);
+                refreshBookedTokens().catch(function() {});
+            } finally {
+                box.disabled = false;
+            }
+        });
 
         function updateReminderSettings() {
             var enabled = remindersEnabled.value === '1';
@@ -651,7 +957,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         }
 
         function resolveCity(preferredCity) {
-            if (preferredCity && hasCityOption(preferredCity)) {
+            if (preferredCity !== undefined && hasCityOption(preferredCity)) {
                 return preferredCity;
             }
             var savedCity = localStorage.getItem(cityStorageKey) || '';
@@ -704,6 +1010,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                     }
 
                     tokenGroups.innerHTML = freshGroups.innerHTML;
+                    updateOfficeLists();
                     if (cityFilterDropdown && freshCityFilter) {
                         cityFilterDropdown.innerHTML = freshCityFilter.innerHTML;
                     }
@@ -811,6 +1118,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         }
 
         applyCityFilter();
+        updateOfficeLists();
 
         if (cityFilterDropdown) {
             cityFilterDropdown.addEventListener('change', function() {
@@ -853,7 +1161,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
             }
 
             if (button.classList.contains('call-btn')) {
-                postAction('call-booking.php', 'id=' + encodeURIComponent(bookingId), button, 'Calling...', 'Failed to call booking.');
+                postAction('call-booking.php', 'id=' + encodeURIComponent(bookingId) + '&expected_silent=' + button.dataset.silent, button, 'Calling...', 'Failed to call booking.');
                 return;
             }
 
