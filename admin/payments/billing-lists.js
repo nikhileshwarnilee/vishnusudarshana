@@ -4,6 +4,8 @@
     if (!results) return;
     const filters = document.querySelector('.billing-filters');
     const fields = filters.elements;
+    const sorting = document.querySelector('.billing-sort');
+    const sortFields = sorting.elements;
     const tabs = Array.from(document.querySelectorAll('.billing-tabs a'));
     const csrf = document.querySelector('.billing').dataset.noteCsrf;
     const pending = new Set();
@@ -89,16 +91,24 @@
     });
 
     function orderHint() {
-        const descending = fields.direction.value === 'desc';
+        const descending = sortFields.direction.value === 'desc';
         const hints = {
             invoice_date: descending ? 'Latest invoice first.' : 'Oldest invoice first.',
             added: descending ? 'Most recently added first.' : 'Earliest added first.',
             pending: descending ? 'Longest pending first.' : 'Shortest pending first.',
             balance: descending ? 'Largest balance first.' : 'Smallest balance first.'
         };
-        document.getElementById('billingSortHint').textContent = hints[fields.sort.value];
+        document.getElementById('billingSortHint').textContent = hints[sortFields.sort.value];
     }
-    filters.addEventListener('change', orderHint);
+    sorting.addEventListener('change', async () => {
+        if (pending.size && !await flushNotes()) {
+            sorting.reset();
+            orderHint();
+            return;
+        }
+        orderHint();
+        sorting.submit();
+    });
     orderHint();
 
     // Only cache pages for this document's filters and permitted tabs. A normal
@@ -125,7 +135,7 @@
     document.querySelectorAll('[data-total]').forEach(el => totals[el.dataset.total] = el.textContent);
     cache.set(pageKey(firstUrl, results.dataset.page), {
         html: results.innerHTML, totals, view: fields.view.value, status: fields.status.value,
-        sort: fields.sort.value, direction: fields.direction.value
+        sort: sortFields.sort.value, direction: sortFields.direction.value
     });
     async function preload() {
         // Alternate tabs between batches so the other list is ready early.
@@ -160,7 +170,8 @@
     function showPage(data) {
         filters.reset();
         const dues = data.view === 'dues';
-        for (const key of ['view', 'status', 'sort', 'direction']) fields[key].value = data[key];
+        for (const key of ['view', 'status']) fields[key].value = data[key];
+        for (const key of ['sort', 'direction']) sortFields[key].value = data[key];
         fields.search.placeholder = dues ? 'Name, mobile or address' : 'Invoice, customer, mobile or item';
         fields.status.querySelector('[value="paid"]').textContent = dues ? 'No dues' : 'Paid';
         filters.querySelector('.billing-clear').href = 'invoice-list.php?view=' + data.view;

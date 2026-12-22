@@ -10,7 +10,8 @@ $canViewInvoices = vs_admin_can_access_operation($billingUserId, 'payments/invoi
 $canViewDues = vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'dues');
 $canWriteInvoiceNote = $canViewInvoices && vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'invoice_note');
 $canWriteDuesNote = $canViewDues && vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'dues_note');
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$saveSort = $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_sort';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$saveSort) {
     billingSaveFollowUp($pdo, $billingUserId, $canWriteInvoiceNote, $canWriteDuesNote);
 }
 $_SESSION['billing_note_csrf'] ??= bin2hex(random_bytes(32));
@@ -58,8 +59,29 @@ if (!in_array($status, ['all', 'pending', 'paid'], true)) {
 }
 
 $sortOptions = ['invoice_date' => 'Invoice date', 'added' => 'Date added', 'pending' => 'Pending days', 'balance' => 'Balance'];
-$sort = is_string($_GET['sort'] ?? null) && isset($sortOptions[$_GET['sort']]) ? $_GET['sort'] : ($isDues ? 'balance' : 'invoice_date');
-$direction = ($_GET['direction'] ?? '') === 'asc' ? 'asc' : 'desc';
+$sort = $isDues ? 'balance' : 'invoice_date';
+$direction = 'desc';
+$sortError = '';
+$validSort = static fn ($value): bool => is_string($value) && isset($sortOptions[$value]);
+$validDirection = static fn ($value): bool => in_array($value, ['asc', 'desc'], true);
+// Explicit links can override the defaults for a visit. Only the sort form saves them.
+if (!$validSort($_GET['sort'] ?? null) || !$validDirection($_GET['direction'] ?? null)) {
+    try {
+        $preference = $pdo->prepare('SELECT sort_field, sort_direction FROM billing_sort_preferences WHERE user_id = ?');
+        $preference->execute([$billingUserId]);
+        $saved = $preference->fetch(PDO::FETCH_ASSOC);
+        if ($saved && $validSort($saved['sort_field']) && $validDirection($saved['sort_direction'])) {
+            $sort = $saved['sort_field'];
+            $direction = $saved['sort_direction'];
+        }
+    } catch (PDOException $error) {
+        if ($error->getCode() !== '42S02') {
+            throw $error;
+        }
+    }
+}
+if ($validSort($_GET['sort'] ?? null)) $sort = $_GET['sort'];
+if ($validDirection($_GET['direction'] ?? null)) $direction = $_GET['direction'];
 $dir = strtoupper($direction);
 $pageSizes = [15, 25, 50, 100];
 $perPage = (int) ($_GET['per_page'] ?? 15);
@@ -75,6 +97,32 @@ $billingUrl = static function (array $changes = []) use ($filters): string {
     $params = array_filter(array_replace($filters, $changes), static fn ($value) => $value !== '' && $value !== 0);
     return 'invoice-list.php?' . http_build_query($params);
 };
+if ($saveSort) {
+    $csrf = $_POST['csrf_token'] ?? null;
+    if ($inlineInvoices || $preload || !is_string($csrf) || !hash_equals($_SESSION['billing_note_csrf'], $csrf)
+        || !($isDues ? $canViewDues : $canViewInvoices)) {
+        vs_admin_permission_denied('Refresh the billing page and try again.');
+    }
+    if (!$validSort($_POST['sort'] ?? null) || !$validDirection($_POST['direction'] ?? null)) {
+        http_response_code(400);
+        exit('Invalid sort selection.');
+    }
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS billing_sort_preferences (
+            user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+            sort_field VARCHAR(20) NOT NULL,
+            sort_direction VARCHAR(4) NOT NULL
+        ) ENGINE=InnoDB");
+        $save = $pdo->prepare('INSERT INTO billing_sort_preferences (user_id, sort_field, sort_direction)
+            VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE sort_field = VALUES(sort_field), sort_direction = VALUES(sort_direction)');
+        $save->execute([$billingUserId, $_POST['sort'], $_POST['direction']]);
+        header('Location: ' . $billingUrl(['sort' => '', 'direction' => '']), true, 303);
+        exit;
+    } catch (PDOException $error) {
+        error_log('Billing sort preference save failed: ' . $error->getCode());
+        $sortError = 'Could not save your sorting preference. Please try again.';
+    }
+}
 $esc = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $money = static fn ($value): string => '₹' . number_format((float) $value, 2);
 $queryBilling = static function (string $sql, array $params = []) use ($pdo): PDOStatement {
@@ -196,8 +244,8 @@ if (!$inlineInvoices) {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Invoices &amp; Dues</title>
-    <link rel="stylesheet" href="billing-workspace.css?v=2">
-    <script src="billing-lists.js?v=1" defer></script>
+    <link rel="stylesheet" href="billing-workspace.css?v=3">
+    <script src="billing-lists.js?v=2" defer></script>
     <script src="billing-workspace.js?v=2" defer></script>
 </head>
 <body>
@@ -243,6 +291,16 @@ if (!$inlineInvoices) {
             </select></label>
             <label>Invoice date from<input type="date" name="from_date" value="<?= $esc($from) ?>"></label>
             <label>Invoice date to<input type="date" name="to_date" value="<?= $esc($to) ?>"></label>
+            <label>Rows per page<select name="per_page">
+                <?php foreach ($pageSizes as $size): ?>
+                    <option <?= $perPage === $size ? 'selected' : '' ?>><?= $size ?></option>
+                <?php endforeach; ?>
+            </select></label>
+            <div class="billing-actions"><button type="submit" class="billing-button primary">Apply</button><a class="billing-clear" href="invoice-list.php?view=<?= $view ?>">Clear</a></div>
+        </form>
+        <form class="billing-sort" method="post" aria-label="List sorting">
+            <input type="hidden" name="action" value="save_sort">
+            <input type="hidden" name="csrf_token" value="<?= $esc($_SESSION['billing_note_csrf']) ?>">
             <label>Sort by<select name="sort">
                 <?php foreach ($sortOptions as $key => $label): ?>
                     <option value="<?= $key ?>" <?= $sort === $key ? 'selected' : '' ?>><?= $label ?></option>
@@ -252,14 +310,11 @@ if (!$inlineInvoices) {
                 <option value="desc" <?= $direction === 'desc' ? 'selected' : '' ?>>Descending</option>
                 <option value="asc" <?= $direction === 'asc' ? 'selected' : '' ?>>Ascending</option>
             </select></label>
-            <label>Rows per page<select name="per_page">
-                <?php foreach ($pageSizes as $size): ?>
-                    <option <?= $perPage === $size ? 'selected' : '' ?>><?= $size ?></option>
-                <?php endforeach; ?>
-            </select></label>
-            <div class="billing-actions"><button type="submit" class="billing-button primary">Apply</button><a class="billing-clear" href="invoice-list.php?view=<?= $view ?>">Clear</a></div>
+            <noscript><button type="submit" class="billing-button primary">Save sorting</button></noscript>
+            <div class="billing-sort-help"><strong id="billingSortHint"></strong> Changes save automatically for both tabs on your account.</div>
+            <?php if ($sortError): ?><div class="billing-feedback error" role="alert"><?= $esc($sortError) ?></div><?php endif; ?>
         </form>
-        <p class="billing-list-help"><span id="billingSortHint"></span> Pending days start on the oldest unpaid invoice date in the selected period. Staff notes stay internal and save automatically.</p>
+        <p class="billing-list-help">Pending days start on the oldest unpaid invoice date in the selected period. Staff notes stay internal and save automatically.</p>
         <div id="billingResults" data-url="<?= $esc($billingUrl()) ?>" data-page="<?= $page ?>" data-pages="<?= $totalPages ?>">
 <?php endif; ?>
 
