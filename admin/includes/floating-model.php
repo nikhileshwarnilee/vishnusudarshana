@@ -10,15 +10,14 @@ $vsFloatingUserId = (int)($_SESSION['user_id'] ?? 0);
 $vsTokenWidgetCanView = $vsFloatingUserId > 0
     && function_exists('vs_admin_can_access_route')
     && vs_admin_can_access_route($vsFloatingUserId, 'token-management/floating-token-bookings.php', 'view');
-$vsTokenWidgetCanEdit = $vsFloatingUserId > 0
-    && function_exists('vs_admin_can_access_route')
-    && vs_admin_can_access_route($vsFloatingUserId, 'token-management/call-booking.php', 'edit')
-    && vs_admin_can_access_route($vsFloatingUserId, 'token-management/skip-booking.php', 'edit');
+$vsTokenWidgetCanCall = $vsTokenWidgetCanView && vs_admin_can_access_route($vsFloatingUserId, 'token-management/call-booking.php', 'edit');
+$vsTokenWidgetCanPresent = $vsTokenWidgetCanView && vs_admin_can_access_route($vsFloatingUserId, 'token-management/complete-booking.php', 'edit');
+$vsTokenWidgetCanSkip = $vsTokenWidgetCanView && vs_admin_can_access_operation($vsFloatingUserId, 'token-management/skip-booking.php', 'skip');
 $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
     && function_exists('vs_admin_can_access_route')
     && vs_admin_can_access_route($vsFloatingUserId, 'token-management/delete-booking.php', 'delete');
 ?>
-<?php if ($vsTokenWidgetCanView && ($vsTokenWidgetCanEdit || $vsTokenWidgetCanDelete)): ?>
+<?php if ($vsTokenWidgetCanView && ($vsTokenWidgetCanCall || $vsTokenWidgetCanPresent || $vsTokenWidgetCanSkip || $vsTokenWidgetCanDelete)): ?>
 <style>
     .vs-token-widget {
         position: fixed;
@@ -287,7 +286,9 @@ $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
             present: <?= json_encode($vsFloatingAdminUrl . '/token-management/complete-booking.php') ?>,
             delete: <?= json_encode($vsFloatingAdminUrl . '/token-management/delete-booking.php') ?>
         },
-        canEdit: <?= $vsTokenWidgetCanEdit ? 'true' : 'false' ?>,
+        canCall: <?= json_encode($vsTokenWidgetCanCall) ?>,
+        canPresent: <?= json_encode($vsTokenWidgetCanPresent) ?>,
+        canSkip: <?= json_encode($vsTokenWidgetCanSkip) ?>,
         canDelete: <?= $vsTokenWidgetCanDelete ? 'true' : 'false' ?>
     };
 
@@ -456,16 +457,16 @@ $vsTokenWidgetCanDelete = $vsFloatingUserId > 0
         const actions = document.createElement('div');
         actions.className = 'vs-token-widget-actions';
 
-        if (config.canEdit) {
-            if (status === 'called') {
-                actions.appendChild(makeActionButton('Present', 'vs-token-present-btn', function () {
-                    runAction(config.endpoints.present, token.id, 'present');
-                }));
-            } else {
-                actions.appendChild(makeActionButton(silentCall ? 'Silent Call' : 'Call', 'vs-token-call-btn', function () {
-                    runAction(config.endpoints.call, token.id, 'call', silentCall);
-                }));
-            }
+        if (status === 'called' && config.canPresent) {
+            actions.appendChild(makeActionButton('Present', 'vs-token-present-btn', function () {
+                runAction(config.endpoints.present, token.id, 'present');
+            }));
+        } else if (status !== 'called' && config.canCall) {
+            actions.appendChild(makeActionButton(silentCall ? 'Silent Call' : 'Call', 'vs-token-call-btn', function () {
+                runAction(config.endpoints.call, token.id, 'call', silentCall);
+            }));
+        }
+        if (config.canSkip) {
             actions.appendChild(makeActionButton('Skip', 'vs-token-skip-btn', function () {
                 runAction(config.endpoints.skip, token.id, 'skip');
             }));

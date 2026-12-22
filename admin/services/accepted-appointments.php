@@ -9,6 +9,9 @@ admin_enforce_mapped_permission('auto');
  */
 
 require_once __DIR__ . '/../../config/db.php';
+$canActOnAppointment = static fn (string $action): bool => vs_admin_can_access_operation(
+    (int) $_SESSION['user_id'], 'services/accepted-appointments.php', $action
+);
 
 // Handle "Mark Completed" action
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -266,9 +269,9 @@ h1 { color: #800000; margin-bottom: 18px; }
             </h2>
             <div class="action-bar" id="actionBar-<?= htmlspecialchars($date) ?>">
                 <span id="selectedCount-<?= htmlspecialchars($date) ?>">0</span> selected
-                <button class="action-btn btn-complete" onclick="submitComplete('<?= htmlspecialchars($date) ?>')">Mark Completed</button>
-                <button class="action-btn btn-cancel" onclick="submitCancel('<?= htmlspecialchars($date) ?>')">Cancel Appointments</button>
-                <button class="action-btn btn-message" onclick="openMessageModal('<?= htmlspecialchars($date) ?>')">Send Message</button>
+                <?php if ($canActOnAppointment('complete')): ?><button class="action-btn btn-complete" onclick="submitComplete('<?= htmlspecialchars($date) ?>')">Mark Completed</button><?php endif; ?>
+                <?php if ($canActOnAppointment('cancel')): ?><button class="action-btn btn-cancel" onclick="submitCancel('<?= htmlspecialchars($date) ?>')">Cancel Appointments</button><?php endif; ?>
+                <?php if ($canActOnAppointment('message')): ?><button class="action-btn btn-message" onclick="openMessageModal('<?= htmlspecialchars($date) ?>')">Send Message</button><?php endif; ?>
             </div>
             <form id="completeForm-<?= htmlspecialchars($date) ?>" method="POST">
                 <input type="hidden" name="action" value="complete">
@@ -496,6 +499,7 @@ document.getElementById('messageModal')?.addEventListener('click', (e) => {
 });
 </script>
 
+<?php if ($canActOnAppointment('message')): ?>
 <!-- Custom Message Modal -->
 <div id="messageModal" class="modal">
     <div class="modal-content">
@@ -510,6 +514,7 @@ document.getElementById('messageModal')?.addEventListener('click', (e) => {
     </div>
 </div>
 
+<?php endif; ?>
 </body>
 </html>
 

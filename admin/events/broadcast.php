@@ -173,7 +173,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_broadcast'])) {
 
             <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="submit" class="btn-main" name="preview_only" value="1">Refresh Preview</button>
-                <button type="submit" class="btn-main" name="send_broadcast" value="1" onclick="return confirm('Send this WhatsApp broadcast to selected recipients?');">Send Broadcast</button>
+                <?php if (vs_admin_can_access_operation((int) $_SESSION['user_id'], 'events/broadcast.php', 'send')): ?>
+                    <button type="submit" class="btn-main" name="send_broadcast" value="1" onclick="return confirm('Send this WhatsApp broadcast to selected recipients?');">Send Broadcast</button>
+                <?php endif; ?>
             </div>
         </form>
     </div>

@@ -13,8 +13,21 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $action = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['action'] ?? '') : '';
+$billingUserId = (int) $_SESSION['user_id'];
+$canViewInvoices = vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'invoices');
+$canViewDues = vs_admin_can_access_operation($billingUserId, 'payments/invoice-list.php', 'dues');
+$invoiceReminder = $action === 'send_due_reminder' && array_key_exists('invoice_id', $_POST);
+$canViewSource = $invoiceReminder ? $canViewInvoices : $canViewDues;
+if ($action === 'custom_msg') {
+    $canViewSource = $canViewInvoices || $canViewDues;
+}
+if (!$canViewSource) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'You do not have access to this billing view.']);
+    exit;
+}
 $invoiceId = null;
-if ($action === 'send_due_reminder' && array_key_exists('invoice_id', $_POST)) {
+if ($invoiceReminder) {
     $invoiceId = filter_var($_POST['invoice_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if ($invoiceId === false) {
         echo json_encode(['success' => false, 'message' => 'Select a valid invoice.']);

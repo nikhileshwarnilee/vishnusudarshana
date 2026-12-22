@@ -91,7 +91,7 @@
     async function loadInvoices(panel, url, moveFocus) {
         if (panel.getAttribute('aria-busy') === 'true') return;
         var target = panel.querySelector('.billing-invoice-panel') || panel;
-        var status = target.querySelector('[role="status"]') || document.createElement('p');
+        var status = target.querySelector(':scope > [role="status"]') || document.createElement('p');
         status.setAttribute('role', 'status');
         status.textContent = 'Loading invoices…';
         target.prepend(status);
@@ -178,7 +178,7 @@
         }
     }
 
-    document.addEventListener('click', function (event) {
+    document.addEventListener('click', async function (event) {
         document.querySelectorAll('.billing-more[open]').forEach(function (menu) {
             if (!menu.contains(event.target)) menu.open = false;
         });
@@ -193,6 +193,7 @@
         var invoicePage = event.target.closest('[data-invoice-page]');
         if (invoicePage && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
             event.preventDefault();
+            if (window.billingFlushNotes && !await window.billingFlushNotes()) return;
             var url = new URL(invoicePage.href);
             url.searchParams.set('inline', '1');
             loadInvoices(invoicePage.closest('[data-invoice-url]'), url, true);
@@ -217,9 +218,14 @@
     dialog.addEventListener('cancel', function (event) {
         if (busy) event.preventDefault();
     });
-    form.addEventListener('submit', function (event) {
+    form.addEventListener('submit', async function (event) {
         event.preventDefault();
         if (!state || busy || submit.disabled) return;
+        if (state.kind === 'collect' && window.billingFlushNotes && !await window.billingFlushNotes()) {
+            showFeedback(document.getElementById('billingDialogFeedback'), 'Save or resolve the staff note before collecting payment.', true);
+            return;
+        }
+        if (busy || !dialog.open) return;
         var current = state;
         var dialogFeedback = document.getElementById('billingDialogFeedback');
         var fields = new FormData(form);

@@ -77,8 +77,8 @@ unset($_SESSION['permission_editor_saved_user']);
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Assign Permissions</title>
-    <link rel="stylesheet" href="includes/permission-editor.css?v=2">
-    <script src="includes/permission-editor.js?v=2" defer></script>
+    <link rel="stylesheet" href="includes/permission-editor.css?v=3">
+    <script src="includes/permission-editor.js?v=3" defer></script>
 </head>
 <body>
 <?php require __DIR__ . '/includes/top-menu.php'; ?>
@@ -112,10 +112,11 @@ unset($_SESSION['permission_editor_saved_user']);
             <input type="hidden" name="revision" value="<?= $esc($formRevision) ?>">
             <div class="permission-toolbar permission-filters">
                 <label for="permissionSearch">Search permissions</label>
-                <input id="permissionSearch" type="search" placeholder="Module or section">
+                <input id="permissionSearch" type="search" placeholder="Module, section or action">
+                <label class="permission-special-filter"><input type="checkbox" id="permissionSpecialOnly"> Special permissions only</label>
             </div>
-            <p class="permission-help">Turn a module off to hide it from this account and block access. Edit includes adding records and other changes. Mixed means only some actions in that group are allowed.</p>
-            <p id="permissionNoResults" class="permission-notice" hidden>No modules or sections match your search.</p>
+            <p class="permission-help">Enable View to open a section. Special permissions control individual actions separately from View, Edit and Delete. Mixed means some actions in a group are allowed. Turning a module off blocks access and keeps its saved choices.</p>
+            <p id="permissionNoResults" class="permission-notice" hidden>No permissions match your search.</p>
             <?php foreach ($modules as $module => $sections): ?>
                 <?php
                 $moduleKey = vs_admin_module_permission_key($module);
@@ -139,9 +140,10 @@ unset($_SESSION['permission_editor_saved_user']);
                                     <?php foreach ($columns as $label): ?><th scope="col"><?= $label ?></th><?php endforeach; ?>
                                 </tr>
                             </thead>
-                            <tbody>
-                                <?php foreach ($sections as $section => $controls): ?>
-                                    <tr data-permission-row data-search="<?= $esc($module . ' ' . $section) ?>">
+                            <?php foreach ($sections as $section => $controls): ?>
+                                <?php $special = array_diff_key($controls, $columns); ?>
+                                <tbody data-permission-row data-search="<?= $esc($module . ' ' . $section) ?>">
+                                    <tr>
                                         <th scope="row"><?= $esc($section) ?></th>
                                         <?php foreach ($columns as $kind => $label): ?>
                                             <td>
@@ -167,8 +169,32 @@ unset($_SESSION['permission_editor_saved_user']);
                                             </td>
                                         <?php endforeach; ?>
                                     </tr>
-                                <?php endforeach; ?>
-                            </tbody>
+                                    <?php if ($special): ?>
+                                        <tr class="permission-special-row">
+                                            <td colspan="4">
+                                                <details data-special-list <?= $module === 'Billing' ? 'open' : '' ?>>
+                                                    <summary>Special permissions (<?= count($special) ?>)</summary>
+                                                    <div class="permission-special-grid">
+                                                        <?php foreach ($special as $group): ?>
+                                                            <?php $name = 'sections[' . $group['key'] . ']'; ?>
+                                                            <label class="permission-switch permission-special-switch" data-special-action>
+                                                                <span class="permission-action-label"><?= $esc($group['label']) ?></span>
+                                                                <input type="hidden" name="<?= $esc($name) ?>" value="deny">
+                                                                <input type="checkbox" name="<?= $esc($name) ?>" value="allow"
+                                                                    aria-label="<?= $esc($section . ' — ' . $group['label']) ?>"
+                                                                    data-section-switch <?= $group['state'] === 'allow' ? 'checked' : '' ?>>
+                                                                <span class="permission-switch-track" aria-hidden="true"></span>
+                                                                <span class="permission-switch-on" aria-hidden="true">On</span>
+                                                                <span class="permission-switch-off" aria-hidden="true">Off</span>
+                                                            </label>
+                                                        <?php endforeach; ?>
+                                                    </div>
+                                                </details>
+                                            </td>
+                                        </tr>
+                                    <?php endif; ?>
+                                </tbody>
+                            <?php endforeach; ?>
                         </table>
                     </details>
                 </div>

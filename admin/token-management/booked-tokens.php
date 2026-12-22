@@ -484,7 +484,9 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         <div class="page-header">
             <h2>All Booked Token Details</h2>
             <div class="header-actions">
-                <a class="action-link" href="completed-tokens.php">Completed Tokens</a>
+                <?php if (vs_admin_can_access_route($reminderUserId, 'token-management/completed-tokens.php', 'view')): ?>
+                    <a class="action-link" href="completed-tokens.php">Completed Tokens</a>
+                <?php endif; ?>
                 <?php if ($canDeleteOldBookings): ?><button type="button" class="action-link danger-action" id="deletePreviousBookingsBtn">Delete Previous Records</button><?php endif; ?>
                 <div class="filter-bar">
                     <label for="cityFilter">Filter by City:</label>

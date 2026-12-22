@@ -17,6 +17,9 @@ function vs_admin_permission_catalog(): array
         'token-management/index.php' => 'Token schedules and settings',
         'token-management/fetch-tokens.php' => 'Load saved token schedules',
         'token-management/floating-token-bookings.php' => 'Load the floating token queue',
+        'token-management/call-booking.php' => 'Call a token, including Silent Call',
+        'token-management/revert-booking.php' => 'Revert a completed token',
+        'token-management/completed-tokens.php' => 'Completed tokens',
         'token-management/book-token-availability.php' => 'Check reception token availability',
         'token-management/save-book-token.php' => 'Book a token at reception',
         'token-management/save-token.php' => 'Create token schedule',
@@ -24,7 +27,7 @@ function vs_admin_permission_catalog(): array
         'token-management/delete-old-tokens.php' => 'Delete previous token schedules',
         'token-management/complete-booking.php' => 'Mark token holder present',
         'token-management/delete-old-bookings.php' => 'Delete previous bookings',
-        'token-management/send-token-start-reminder.php' => 'Send token reminders',
+        'token-management/send-token-start-reminder.php' => 'Send token WhatsApp reminders',
         'api/save-settings.php' => 'Token system settings',
         'reception/ajax_visitors_log.php' => 'Visitor log actions',
         'reception/ajax_add_note.php' => 'Add a visitor note',
@@ -42,7 +45,12 @@ function vs_admin_permission_catalog(): array
         'products/ajax_list.php' => 'Load and search the product list',
         'products/update_mandatory.php' => 'Change mandatory product status',
         'products/update_sequence.php' => 'Reorder products',
-        'events/export-registrations.php' => 'Export event registrations to CSV',
+        'products/upload-editor-image.php' => 'Upload product editor images',
+        'services/saved-msgs.php' => 'Saved messages',
+        'events/checkin-history.php' => 'Check-in history',
+        'events/payment-collections.php' => 'Event payment collections',
+        'payments/products.php' => 'Billing products and services',
+        'events/export-registrations.php' => 'Export event registrations to Excel',
         'events/export-pdf.php' => 'Export event report to PDF',
         'events/update-package-order.php' => 'Reorder event packages',
         'payments/create-invoice.php' => 'Create Invoice workspace',
@@ -183,7 +191,7 @@ function vs_admin_permission_catalog(): array
         'services/saved-msgs.php' => [
             'view_edit_form' => ['Open saved-message editor', 'edit', ['P:start_edit_id']],
             'add_message' => ['Add a saved message', 'edit', ['P:msg', '!P:edit_id>0', '!P:delete_id']],
-            'edit_message' => ['Edit a saved message', 'edit', ['P:msg', 'P:edit_id']],
+            'edit_message' => ['Edit a saved message', 'edit', ['P:msg', 'P:edit_id>0']],
             'delete_message' => ['Delete a saved message', 'delete', ['P:delete_id']],
         ],
         'services/category.php' => [
@@ -256,6 +264,7 @@ function vs_admin_permission_catalog(): array
         ],
         'events/event-reports.php' => [
             'reminder' => ['Send event WhatsApp reminders', 'edit', ['P:send_reminder_event_id']],
+            'force_reminder' => ['Force resend event reminders already sent (requires Send event reminders)', 'edit', ['P:send_reminder_event_id', 'P:force_send=1']],
         ],
         'events/broadcast.php' => [
             'send' => ['Send event WhatsApp broadcast', 'edit', ['P:send_broadcast']],
@@ -263,6 +272,8 @@ function vs_admin_permission_catalog(): array
         'payments/invoice-list.php' => [
             'invoices' => ['View invoices list and inline invoices', 'view', [], [['Billing', 'Invoices List']]],
             'dues' => ['View outstanding customer dues', 'view', [], [['Billing', 'Customer Dues']]],
+            'invoice_note' => ['Edit internal invoice follow-up notes', 'edit', ['P:note_scope=invoices'], [['Billing', 'Invoices List']]],
+            'dues_note' => ['Edit internal customer dues follow-up notes', 'edit', ['P:note_scope=dues'], [['Billing', 'Customer Dues']]],
         ],
         'payments/create-invoice.php' => [
             'view' => ['Open Create Invoice', 'view', []],
@@ -271,10 +282,10 @@ function vs_admin_permission_catalog(): array
             'initial_payment' => ['Record a payment while creating a bill', 'edit', []],
         ],
         'payments/send_due_reminder.php' => [
-            'invoice_reminder' => ['Send a reminder for one invoice', 'edit', ['P:action=send_due_reminder', 'P:invoice_id']],
-            'customer_reminder' => ['Send a reminder for a customer’s total dues', 'edit', ['P:action=send_due_reminder', '!P:invoice_id']],
-            'message' => ['Send a custom billing WhatsApp message', 'edit', ['P:action=custom_msg']],
-            'bulk' => ['Send bulk payment reminders', 'edit', ['P:action=due_reminder_recipients|send_bulk_due_reminder|send_to_all']],
+            'invoice_reminder' => ['Send invoice reminder via WhatsApp', 'edit', ['P:action=send_due_reminder', 'P:invoice_id']],
+            'customer_reminder' => ['Send a customer dues reminder via WhatsApp', 'edit', ['P:action=send_due_reminder', '!P:invoice_id']],
+            'message' => ['Send custom WhatsApp messages for invoices and customer dues', 'edit', ['P:action=custom_msg']],
+            'bulk' => ['Send bulk WhatsApp reminders to all customers with dues', 'edit', ['P:action=due_reminder_recipients|send_bulk_due_reminder|send_to_all']],
         ],
         'payments/payments.php' => [
             'delete_payment' => ['Delete an invoice payment', 'delete', ['P:delete_payment_id']],

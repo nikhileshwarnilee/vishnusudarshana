@@ -215,10 +215,12 @@ $bookings = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <h2>Completed Tokens</h2>
             <div class="header-actions">
                 <a class="action-link" href="booked-tokens.php">All Booked Tokens</a>
+                <?php if (vs_admin_can_access_operation((int) $_SESSION['user_id'], 'token-management/completed-tokens.php', 'delete_all')): ?>
                 <form method="post" onsubmit="return confirm('Delete all completed tokens shown in this list?');" style="display:inline-block;margin:0;">
                     <input type="hidden" name="action" value="delete_all">
                     <button type="submit" class="danger-btn">Delete All</button>
                 </form>
+                <?php endif; ?>
                 <div class="filter-bar">
                     <label for="cityFilter">Filter by City:</label>
                     <select id="cityFilter">

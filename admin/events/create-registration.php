@@ -1354,10 +1354,14 @@ $pageTitle = 'Create Event Registration';
                             <label>Payment Method</label>
                             <select id="payment_collection_mode" name="payment_collection_mode">
                                 <option value="collect_later" <?php echo ((string)$old['payment_collection_mode'] === 'collect_later') ? 'selected' : ''; ?>>Book Now Pay Later</option>
-                                <option value="cash" <?php echo ((string)$old['payment_collection_mode'] === 'cash') ? 'selected' : ''; ?>>Cash</option>
-                                <option value="online" <?php echo ((string)$old['payment_collection_mode'] === 'online') ? 'selected' : ''; ?>>Online Payment</option>
+                                <?php if (vs_admin_can_access_operation((int) $_SESSION['user_id'], 'events/create-registration.php', 'collect_cash')): ?>
+                                    <option value="cash" <?php echo ((string)$old['payment_collection_mode'] === 'cash') ? 'selected' : ''; ?>>Cash</option>
+                                <?php endif; ?>
+                                <?php if (vs_admin_can_access_operation((int) $_SESSION['user_id'], 'events/create-registration.php', 'collect_online')): ?>
+                                    <option value="online" <?php echo ((string)$old['payment_collection_mode'] === 'online') ? 'selected' : ''; ?>>Online Payment</option>
+                                <?php endif; ?>
                             </select>
-                            <small class="small" id="payment_collection_help">Admin registration always supports pay later, cash, and online payment.</small>
+                            <small class="small" id="payment_collection_help">Choose how to collect payment for this booking.</small>
                         </div>
                     </div>
 

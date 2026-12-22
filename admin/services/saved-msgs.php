@@ -16,6 +16,9 @@ $msgUpdated = false;
 $msgDeleted = false;
 $editMsg = '';
 $editId = null;
+$canManageMessage = static fn (string $action): bool => vs_admin_can_access_operation(
+    (int) $_SESSION['user_id'], 'services/saved-msgs.php', $action
+);
 // Handle delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
     $delete_id = (int)$_POST['delete_id'];
@@ -34,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_id']) && isset($_POST['msg'])) {
     $edit_id = (int)$_POST['edit_id'];
     $msg = trim($_POST['msg']);
-    if ($edit_id && $msg) {
+    if ($edit_id > 0 && $msg) {
         try {
             $stmt = $pdo->prepare("UPDATE letterpad_titles SET title=? WHERE id=? AND source='msgs'");
             $stmt->execute([$msg, $edit_id]);
@@ -115,6 +118,7 @@ try {
     <?php if (isset($_GET['deleted'])): ?>
         <div style="color:green;font-weight:600;margin-bottom:16px;">Message deleted.</div>
     <?php endif; ?>
+    <?php if ($editId || $canManageMessage('add_message')): ?>
     <form method="post" onsubmit="return saveRichMsg();">
         <div style="margin-bottom:8px;">
             <button type="button" class="btn-main" style="padding:4px 10px;font-size:1em;" onclick="format('bold')"><b>B</b></button>
@@ -128,7 +132,9 @@ try {
         <div id="richMsg" contenteditable="true"><?php if ($editMsg) echo $editMsg; ?></div>
         <input type="hidden" name="msg" id="msgInput">
         <input type="hidden" name="edit_id" id="editIdInput" value="<?php if ($editId) echo htmlspecialchars($editId); ?>">
+        <?php if (!$editId || $canManageMessage('edit_message')): ?>
         <button type="submit" class="btn-main"><?php echo $editMsg ? 'Update Message' : 'Save Message'; ?></button>
+        <?php endif; ?>
     </form>
     <script>
     function format(cmd) {
@@ -151,6 +157,7 @@ try {
         return true;
     }
     </script>
+    <?php endif; ?>
 </div>
 
 <div class="container" style="margin-top:24px;">
@@ -175,14 +182,18 @@ try {
                 <td style="padding:10px 8px;vertical-align:top;word-break:break-word;max-width:700px;"> <?= strip_tags($row['title']) ?> </td>
                 <td style="padding:10px 8px;vertical-align:top;white-space:nowrap;"> <?= htmlspecialchars($row['created_at']) ?> </td>
                 <td style="padding:10px 8px;vertical-align:top;">
+                    <?php if ($canManageMessage('view_edit_form')): ?>
                     <form method="post" style="display:inline;margin:0;padding:0;">
                         <input type="hidden" name="start_edit_id" value="<?= $row['id'] ?>">
                         <button type="submit" class="btn-main" style="background:#007bff;padding:4px 12px;">Edit</button>
                     </form>
+                    <?php endif; ?>
+                    <?php if ($canManageMessage('delete_message')): ?>
                     <form method="post" style="display:inline;margin:0;padding:0;" onsubmit="return confirm('Delete this message?');">
                         <input type="hidden" name="delete_id" value="<?= $row['id'] ?>">
                         <button type="submit" class="btn-main" style="background:#b30000;padding:4px 12px;">Delete</button>
                     </form>
+                    <?php endif; ?>
                 </td>
             </tr>
         <?php endforeach; ?>

@@ -304,10 +304,18 @@ if (!empty($request['uploaded_files'])) {
     $uploadedFiles = json_decode($request['uploaded_files'], true) ?: [];
 }
 
-// Fetch admin notes for this service
-$stmt = $pdo->prepare('SELECT note_text, created_at FROM admin_notes WHERE service_request_id = ? ORDER BY created_at DESC');
-$stmt->execute([$id]);
-$adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+$serviceUserId = (int) $_SESSION['user_id'];
+$canReadNotes = vs_admin_can_access_route($serviceUserId, 'services/ajax_get_notes.php', 'view');
+$canAddNote = vs_admin_can_access_route($serviceUserId, 'services/ajax_add_note.php', 'edit');
+$canSendNote = vs_admin_can_access_operation($serviceUserId, 'services/view.php', 'send_note');
+$canUpload = vs_admin_can_access_operation($serviceUserId, 'services/view.php', 'upload');
+$canRemove = vs_admin_can_access_operation($serviceUserId, 'services/view.php', 'remove');
+$canChangeStatus = vs_admin_can_access_operation($serviceUserId, 'services/view.php', 'change_status');
+if ($canReadNotes) {
+    $stmt = $pdo->prepare('SELECT note_text, created_at FROM admin_notes WHERE service_request_id = ? ORDER BY created_at DESC');
+    $stmt->execute([$id]);
+    $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -527,12 +535,14 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <div style="color:#888;font-size:0.98em;margin-bottom:18px;">No products selected.</div>
             <?php endif; ?>
 
+        <?php if ($canUpload): ?>
         <h2 style="font-size:1.1em;color:#800000;margin:18px 0 8px 0;">Upload Service Files</h2>
         <?php if (!empty($uploadMsg)): ?><div class="success-msg"><?php echo $uploadMsg; ?></div><?php endif; ?>
         <form method="post" enctype="multipart/form-data" style="margin-bottom:18px;">
             <input type="file" name="service_files[]" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" style="margin-bottom:8px;">
             <button type="submit" name="upload_files">Upload Files</button>
         </form>
+        <?php endif; ?>
         <h3 style="font-size:1em;color:#800000;margin:10px 0 6px 0;">Uploaded Files</h3>
             <?php if ($uploadedFiles): ?>
             <table class="details-table" style="margin-bottom:18px;">
@@ -543,10 +553,12 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
                         <td><a href="../../uploads/services/<?php echo htmlspecialchars($request['tracking_id']); ?>/<?php echo htmlspecialchars($file['file']); ?>" target="_blank" style="color:#800000;text-decoration:underline;">Download</a></td>
                         <td><?php echo date('d-m-Y H:i', strtotime($file['date'])); ?></td>
                         <td>
+                            <?php if ($canRemove): ?>
                             <form method="post" style="display:inline;" onsubmit="return confirm('Are you sure you want to remove this file?');">
                                 <input type="hidden" name="file_name" value="<?php echo htmlspecialchars($file['file']); ?>">
                                 <button type="submit" name="remove_file" style="background:#c00;color:#fff;border:none;border-radius:6px;padding:4px 12px;font-size:0.95em;cursor:pointer;">Remove</button>
                             </form>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -556,6 +568,7 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <?php endif; ?>
 
     <!-- Internal Admin Notes Section -->
+    <?php if ($canReadNotes): ?>
     <h2 style="font-size:1.1em;color:#800000;margin:18px 0 8px 0;">Internal Admin Notes</h2>
     <div id="notes_container">
     <?php if ($adminNotes && count($adminNotes) > 0): ?>
@@ -564,11 +577,13 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <div style="background:#fff;border-left:3px solid #800000;padding:10px;margin-bottom:10px;border-radius:4px;">
                     <div style="color:#333;font-size:0.98em;margin-bottom:6px;"><?php echo nl2br(htmlspecialchars($note['note_text'])); ?></div>
                     <div style="color:#999;font-size:0.85em;font-style:italic;"><?php echo date('d M Y, h:i A', strtotime($note['created_at'])); ?></div>
+                        <?php if ($canSendNote): ?>
                         <?php $noteKey = 'note_' . md5($note['created_at'] . $note['note_text']); ?>
                         <div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
                             <button type="button" onclick="sendNoteNotification('<?php echo htmlspecialchars(addslashes($request['mobile'])); ?>', '<?php echo htmlspecialchars(addslashes($note['note_text'])); ?>', '<?php echo $noteKey; ?>')" style="background:#25D366;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:0.95em;font-weight:600;cursor:pointer;">Send Notification</button>
                             <span id="<?php echo $noteKey; ?>" class="note-status" style="color:#1a8917;font-size:0.9em;"></span>
                         </div>
+                        <?php endif; ?>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -577,15 +592,18 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <?php endif; ?>
     </div>
 
+    <?php endif; ?>
+    <?php if ($canAddNote): ?>
     <!-- Add Internal Note Form -->
     <div style="background:#fef9f9;border:1px solid #f3caca;border-radius:8px;padding:12px;margin-bottom:18px;">
         <textarea id="note_text" placeholder="Add internal note (admin only)" style="width:100%;padding:10px;border:1px solid #f3caca;border-radius:6px;font-size:0.98em;font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;min-height:80px;box-sizing:border-box;"></textarea>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
             <button type="button" onclick="saveNote(false)" style="background:#800000;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:0.98em;font-weight:600;cursor:pointer;">Save Note</button>
-            <button type="button" onclick="saveNote(true)" style="background:#25D366;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:0.98em;font-weight:600;cursor:pointer;">Save and Send</button>
+            <?php if ($canSendNote): ?><button type="button" onclick="saveNote(true)" style="background:#25D366;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:0.98em;font-weight:600;cursor:pointer;">Save and Send</button><?php endif; ?>
         </div>
         <span id="note_status" style="margin-left:10px;font-size:0.95em;"></span>
     </div>
+    <?php endif; ?>
 
     <script>
         function sendNoteNotification(mobile, noteText, statusId) {
@@ -657,7 +675,7 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 statusEl.style.color = '#1a8917';
                 statusEl.textContent = sendNotification ? 'Note saved. Sending notification...' : 'Note saved successfully!';
                 document.getElementById('note_text').value = '';
-                refreshNotes();
+                if (<?= json_encode($canReadNotes) ?>) refreshNotes();
                 if (sendNotification) {
                     sendNoteNotification(mobile, noteText, 'note_status');
                 } else {
@@ -696,10 +714,12 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
                         html += '<div style="background:#fff;border-left:3px solid #800000;padding:10px;margin-bottom:10px;border-radius:4px;">';
                         html += '<div style="color:#333;font-size:0.98em;margin-bottom:6px;">' + escapeHtml(note.note_text).replace(/\n/g, '<br>') + '</div>';
                         html += '<div style="color:#999;font-size:0.85em;font-style:italic;">' + formattedDate + '</div>';
+                        <?php if ($canSendNote): ?>
                         html += '<div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">';
                         html += `<button type="button" onclick="sendNoteNotification('${mobileEscaped}', '${noteTextEscaped}', '${noteKey}')" style="background:#25D366;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:0.95em;font-weight:600;cursor:pointer;">Send Notification</button>`;
                         html += '<span id="' + noteKey + '" class="note-status" style="color:#1a8917;font-size:0.9em;"></span>';
                         html += '</div>';
+                        <?php endif; ?>
                         html += '</div>';
                     });
                     html += '</div>';
@@ -725,7 +745,7 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
     </script>
 
-    <?php if ($request['category_slug'] === 'appointment'): ?>
+    <?php if ($request['category_slug'] === 'appointment' || !$canChangeStatus): ?>
         <div style="margin:18px 0 18px 0;font-weight:600;">
             Service Status: <span class="status-badge status-<?php echo strtolower(str_replace(' ', '-', $request['service_status'])); ?>"><?php echo htmlspecialchars($request['service_status']); ?></span>
         </div>
@@ -739,6 +759,8 @@ $adminNotes = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </select>
             <button type="submit" name="update_status">Update</button>
         </form>
+    <?php endif; ?>
+    <?php if ($request['category_slug'] !== 'appointment'): ?>
         <a href="service-request-list.php" style="color:#800000;text-decoration:underline;font-size:0.98em;">&larr; Back to List</a>
     <?php endif; ?>
 </div>

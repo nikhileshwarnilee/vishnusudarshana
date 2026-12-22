@@ -11,6 +11,8 @@ body { margin:0; background:#f7f6f5; color:#302829; font-family:"Segoe UI",Arial
 .permission-editor select, .permission-editor input[type="search"] { font:inherit; font-size:16px; min-height:40px; padding:6px 8px; border:1px solid #cdaeb2; border-radius:6px; color:#302829; background:#fff; }
 .permission-toolbar select, .permission-toolbar input { max-width:100%; }
 .permission-filters input { width:min(100%,330px); }
+.permission-special-filter { display:flex; align-items:center; gap:6px; cursor:pointer; }
+.permission-special-filter input { width:18px; height:18px; accent-color:var(--ink); }
 .permission-button { min-height:40px; padding:7px 12px; display:inline-flex; align-items:center; justify-content:center; color:var(--ink); font:inherit; font-weight:650; text-decoration:none; border:1px solid #cdaeb2; border-radius:7px; background:#fff; cursor:pointer; }
 .permission-button.primary { color:#fff; background:var(--ink); border-color:var(--ink); }
 .permission-notice, .permission-help { margin:10px 0; padding:10px 12px; border-radius:7px; background:#fff5df; }
@@ -29,7 +31,7 @@ body { margin:0; background:#f7f6f5; color:#302829; font-family:"Segoe UI",Arial
 .permission-switch input:focus-visible + .permission-switch-track { outline:2px solid #9a2634; outline-offset:2px; }
 .permission-switch-on, .permission-switch-off, .permission-switch-mixed { display:none; }
 .permission-switch input:checked ~ .permission-switch-on,
-.permission-switch input:not(:checked):not(:indeterminate) ~ .permission-switch-off,
+.permission-switch input[type="checkbox"]:not(:checked):not(:indeterminate) ~ .permission-switch-off,
 .permission-switch input:indeterminate ~ .permission-switch-mixed { display:inline; }
 .permission-sections { width:100%; table-layout:fixed; border-collapse:collapse; }
 .permission-sections th, .permission-sections td { padding:5px 8px; text-align:center; border-top:1px solid var(--border); }
@@ -39,6 +41,15 @@ body { margin:0; background:#f7f6f5; color:#302829; font-family:"Segoe UI",Arial
 .permission-sections tbody th { font-size:.96rem; font-weight:650; }
 .permission-section-switch { gap:5px; }
 .permission-section-switch span:not(.permission-switch-track) { min-width:4ch; }
+.permission-special-row td { text-align:left; padding:0 12px 10px; border-top:0; }
+.permission-special-row summary { padding:8px 10px; min-height:0; font-size:.88rem; font-weight:650; border-radius:6px; }
+.permission-special-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:6px; padding-top:6px; }
+.permission-special-switch { display:flex; padding:8px 10px; font-weight:500; border:1px solid var(--border); }
+.permission-special-switch:hover { background:#faf7f6; }
+.permission-action-label { flex:1; overflow-wrap:anywhere; }
+.permission-special-switch :is(.permission-switch-on,.permission-switch-off) { min-width:3ch; }
+.special-only .permission-sections thead,
+.special-only .permission-sections tbody > tr:first-child > td { display:none; }
 .permission-unavailable { color:#685b5c; }
 .permission-footer { position:sticky; bottom:0; justify-content:flex-end; padding:10px 12px; background:#fff; border:1px solid var(--border); border-radius:10px 10px 0 0; box-shadow:0 -5px 16px #2d0b0b12; z-index:1; }
 .permission-editor :is(button,select,input,a,summary):focus-visible { outline:2px solid #9a2634; outline-offset:2px; }

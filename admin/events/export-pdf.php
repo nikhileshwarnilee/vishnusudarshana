@@ -130,6 +130,7 @@ $formatMoney = static function (float $amount): string {
                         <span class="report-action__meta">Apply the current filters</span>
                     </span>
                 </button>
+                <?php if (vs_admin_can_access_route((int) $_SESSION['user_id'], 'events/export-registrations.php', 'view')): ?>
                 <a class="report-action report-action--excel" href="<?php echo htmlspecialchars($excelUrl); ?>">
                     <span class="report-action__icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 2.5L17.5 9H14zM8.8 16.9 10.9 13l-2-3.9h1.9l1.1 2.5 1.1-2.5H15l-2 3.8 2.1 4H13l-1.2-2.6-1.2 2.6z"/></svg>
@@ -139,6 +140,7 @@ $formatMoney = static function (float $amount): string {
                         <span class="report-action__meta">Styled sheet with separate data columns</span>
                     </span>
                 </a>
+                <?php endif; ?>
                 <button type="button" class="report-action report-action--pdf" onclick="window.print()">
                     <span class="report-action__icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><path d="M7 3h10v4H7zm11 6a3 3 0 0 1 3 3v4h-3v5H6v-5H3v-4a3 3 0 0 1 3-3zm-2 10v-5H8v5zm2-5h1v-2a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v2h1v-2h12z"/></svg>

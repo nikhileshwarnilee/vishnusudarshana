@@ -72,6 +72,7 @@
                 customer.querySelector('[data-mobile-display]').textContent = result.mobile;
                 customer.querySelectorAll('[data-mobile-required]').forEach(function (button) { button.hidden = false; });
             });
+            document.dispatchEvent(new CustomEvent('billing-mobile-updated'));
             dialog.close();
         } catch (failure) {
             error.textContent = failure.message;
