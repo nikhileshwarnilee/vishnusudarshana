@@ -44,7 +44,7 @@ if ($officeSettingsPost) {
         try {
             saveTokenOfficeSettings($pdo, $_POST['office_enabled'] === '1', $audience);
             $_SESSION['token_office_message'] = 'Office tracking settings saved.';
-            header('Location: booked-tokens.php', true, 303);
+            header('Location: booked-tokens.php#officeSettings', true, 303);
             exit;
         } catch (PDOException $e) {
             error_log('Office settings: ' . $e->getMessage());
@@ -107,7 +107,7 @@ if (!$officeSettingsPost && $isSettingsPost && isset($_POST['silent_call_enabled
         try {
             saveTokenSilentCallEnabled($pdo, $value === '1');
             $_SESSION['token_silent_call_message'] = 'Silent Call is now ' . ($value === '1' ? 'on.' : 'off.');
-            header('Location: booked-tokens.php', true, 303);
+            header('Location: booked-tokens.php#silentCallSettings', true, 303);
             exit;
         } catch (PDOException $e) {
             error_log('Unable to save Silent Call: ' . $e->getMessage());
@@ -136,7 +136,7 @@ if (!$officeSettingsPost && $isSettingsPost && isset($_POST['silent_call_enabled
             }
             saveTokenReminderSettings($pdo, $enabled === '1', $timeSource, $startScope, $startLimit);
             $_SESSION['token_reminder_settings_message'] = 'WhatsApp reminder settings saved.';
-            header('Location: booked-tokens.php', true, 303);
+            header('Location: booked-tokens.php#reminderSettings', true, 303);
             exit;
         } catch (PDOException $e) {
             error_log('Unable to save token reminder settings: ' . $e->getMessage());
@@ -504,93 +504,7 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
                 </div>
             </div>
         </div>
-        <?php if ($isOfficeAdmin): ?>
-        <section class="booking-table-group" aria-labelledby="officeTitle">
-            <?php if ($officeSettings !== null): ?>
-            <form method="post" action="booked-tokens.php" class="silent-call-settings office-settings" aria-labelledby="officeTitle">
-                <div class="group-title">
-                    <h3 id="officeTitle">Office waiting list</h3>
-                    <p>Tick people when they arrive. Untick them if they leave. Turning this off hides the column and keeps saved ticks.</p>
-                </div>
-                <label><input type="radio" name="office_enabled" value="1" <?= $officeSettings['enabled'] ? 'checked' : '' ?>> On</label>
-                <label><input type="radio" name="office_enabled" value="0" <?= !$officeSettings['enabled'] ? 'checked' : '' ?>> Off</label>
-                <label>Show to
-                    <select name="office_audience">
-                        <?php foreach (TOKEN_OFFICE_AUDIENCES as $value => $label): ?>
-                            <option value="<?= $value ?>" <?= $officeSettings['audience'] === $value ? 'selected' : '' ?>><?= $label ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </label>
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
-                <button type="submit" class="action-link">Save Office Settings</button>
-            </form>
-            <?php endif; ?>
-            <?php if ($officeMessage !== ''): ?>
-                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($officeMessage) ?></p>
-            <?php endif; ?>
-        </section>
-        <?php endif; ?>
-        <section class="booking-table-group" aria-labelledby="silentCallTitle">
-            <form method="post" action="booked-tokens.php" class="silent-call-settings" aria-labelledby="silentCallTitle" aria-describedby="silentCallHelp">
-                <div class="group-title">
-                    <h3 id="silentCallTitle">Automatic Silent Call</h3>
-                    <p id="silentCallHelp">When on, calling a skipped token after the queue has moved ahead keeps the TV unchanged and skips the bell. Applies to new calls in all cities.</p>
-                </div>
-                <label><input type="radio" name="silent_call_enabled" value="1" <?= $silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> On</label>
-                <label><input type="radio" name="silent_call_enabled" value="0" <?= !$silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> Off</label>
-                <?php if ($canEditSilentCall): ?>
-                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
-                    <button type="submit" class="action-link">Save Silent Call</button>
-                <?php endif; ?>
-            </form>
-            <?php if ($silentCallMessage !== ''): ?>
-                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($silentCallMessage) ?></p>
-            <?php endif; ?>
-        </section>
-        <section class="booking-table-group" aria-labelledby="reminderSettingsTitle">
-            <div class="group-title">
-                <h3 id="reminderSettingsTitle">WhatsApp Reminder Settings</h3>
-            </div>
-            <form method="post" action="booked-tokens.php" class="reminder-settings">
-                <div>
-                    <label for="remindersEnabled">Send WhatsApp reminders</label>
-                    <select id="remindersEnabled" name="reminders_enabled" <?= $canEditReminders ? '' : 'disabled' ?>>
-                        <option value="1" <?= $reminderSettings['enabled'] ? 'selected' : '' ?>>On</option>
-                        <option value="0" <?= !$reminderSettings['enabled'] ? 'selected' : '' ?>>Off</option>
-                    </select>
-                </div>
-                <div id="reminderTimeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
-                    <label for="reminderTimeSource">Time shown in reminders</label>
-                    <select id="reminderTimeSource" name="reminder_time_source" <?= $canEditReminders ? '' : 'disabled' ?>>
-                        <option value="queue" <?= $reminderSettings['time_source'] === 'queue' ? 'selected' : '' ?>>AS PER QUEUE</option>
-                        <option value="printed" <?= $reminderSettings['time_source'] === 'printed' ? 'selected' : '' ?>>AS PER TOKEN PRINTED TIME</option>
-                    </select>
-                </div>
-                <div id="reminderScopeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
-                    <label for="reminderStartScope">Send Reminder recipients</label>
-                    <select id="reminderStartScope" name="reminder_start_scope" <?= $canEditReminders ? '' : 'disabled' ?>>
-                        <option value="all" <?= $reminderSettings['start_scope'] === 'all' ? 'selected' : '' ?>>All waiting token holders</option>
-                        <option value="limited" <?= $reminderSettings['start_scope'] === 'limited' ? 'selected' : '' ?>>First few waiting token holders</option>
-                    </select>
-                </div>
-                <div id="reminderLimitSetting" <?= $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? '' : 'hidden' ?>>
-                    <label for="reminderStartLimit">Number of token holders</label>
-                    <input type="number" id="reminderStartLimit" name="reminder_start_limit" min="1" step="1"
-                        value="<?= $reminderSettings['start_limit'] ?>"
-                        <?= $canEditReminders && $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? 'required' : 'disabled' ?>>
-                </div>
-                <?php if ($canEditReminders): ?>
-                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
-                    <button type="submit" class="action-link">Save Reminder Settings</button>
-                <?php endif; ?>
-            </form>
-            <?php if ($settingsMessage !== ''): ?>
-                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($settingsMessage) ?></p>
-            <?php endif; ?>
-        </section>
-    </div>
-
-    <div class="admin-container" id="bookedTokenGroups">
+        <div id="bookedTokenGroups">
     <?php
     // Group bookings by date
     $grouped = [];
@@ -846,7 +760,94 @@ $bookings = array_values(array_filter($bookings, function($b) use ($today) {
         </div>
     </div>
     <?php endforeach; endforeach; ?>
+        </div>
+
+        <?php if ($isOfficeAdmin): ?>
+        <section id="officeSettings" class="booking-table-group" aria-labelledby="officeTitle">
+            <?php if ($officeSettings !== null): ?>
+            <form method="post" action="booked-tokens.php" class="silent-call-settings office-settings" aria-labelledby="officeTitle">
+                <div class="group-title">
+                    <h3 id="officeTitle">Office waiting list</h3>
+                    <p>Tick people when they arrive. Untick them if they leave. Turning this off hides the column and keeps saved ticks.</p>
+                </div>
+                <label><input type="radio" name="office_enabled" value="1" <?= $officeSettings['enabled'] ? 'checked' : '' ?>> On</label>
+                <label><input type="radio" name="office_enabled" value="0" <?= !$officeSettings['enabled'] ? 'checked' : '' ?>> Off</label>
+                <label>Show to
+                    <select name="office_audience">
+                        <?php foreach (TOKEN_OFFICE_AUDIENCES as $value => $label): ?>
+                            <option value="<?= $value ?>" <?= $officeSettings['audience'] === $value ? 'selected' : '' ?>><?= $label ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                <button type="submit" class="action-link">Save Office Settings</button>
+            </form>
+            <?php endif; ?>
+            <?php if ($officeMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($officeMessage) ?></p>
+            <?php endif; ?>
+        </section>
+        <?php endif; ?>
+        <section id="silentCallSettings" class="booking-table-group" aria-labelledby="silentCallTitle">
+            <form method="post" action="booked-tokens.php" class="silent-call-settings" aria-labelledby="silentCallTitle" aria-describedby="silentCallHelp">
+                <div class="group-title">
+                    <h3 id="silentCallTitle">Automatic Silent Call</h3>
+                    <p id="silentCallHelp">When on, calling a skipped token after the queue has moved ahead keeps the TV unchanged and skips the bell. Applies to new calls in all cities.</p>
+                </div>
+                <label><input type="radio" name="silent_call_enabled" value="1" <?= $silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> On</label>
+                <label><input type="radio" name="silent_call_enabled" value="0" <?= !$silentCallEnabled ? 'checked' : '' ?> <?= $canEditSilentCall ? '' : 'disabled' ?>> Off</label>
+                <?php if ($canEditSilentCall): ?>
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                    <button type="submit" class="action-link">Save Silent Call</button>
+                <?php endif; ?>
+            </form>
+            <?php if ($silentCallMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($silentCallMessage) ?></p>
+            <?php endif; ?>
+        </section>
+        <section id="reminderSettings" class="booking-table-group" aria-labelledby="reminderSettingsTitle">
+            <div class="group-title">
+                <h3 id="reminderSettingsTitle">WhatsApp Reminder Settings</h3>
+            </div>
+            <form method="post" action="booked-tokens.php" class="reminder-settings">
+                <div>
+                    <label for="remindersEnabled">Send WhatsApp reminders</label>
+                    <select id="remindersEnabled" name="reminders_enabled" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="1" <?= $reminderSettings['enabled'] ? 'selected' : '' ?>>On</option>
+                        <option value="0" <?= !$reminderSettings['enabled'] ? 'selected' : '' ?>>Off</option>
+                    </select>
+                </div>
+                <div id="reminderTimeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
+                    <label for="reminderTimeSource">Time shown in reminders</label>
+                    <select id="reminderTimeSource" name="reminder_time_source" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="queue" <?= $reminderSettings['time_source'] === 'queue' ? 'selected' : '' ?>>AS PER QUEUE</option>
+                        <option value="printed" <?= $reminderSettings['time_source'] === 'printed' ? 'selected' : '' ?>>AS PER TOKEN PRINTED TIME</option>
+                    </select>
+                </div>
+                <div id="reminderScopeSetting" <?= $reminderSettings['enabled'] ? '' : 'hidden' ?>>
+                    <label for="reminderStartScope">Send Reminder recipients</label>
+                    <select id="reminderStartScope" name="reminder_start_scope" <?= $canEditReminders ? '' : 'disabled' ?>>
+                        <option value="all" <?= $reminderSettings['start_scope'] === 'all' ? 'selected' : '' ?>>All waiting token holders</option>
+                        <option value="limited" <?= $reminderSettings['start_scope'] === 'limited' ? 'selected' : '' ?>>First few waiting token holders</option>
+                    </select>
+                </div>
+                <div id="reminderLimitSetting" <?= $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? '' : 'hidden' ?>>
+                    <label for="reminderStartLimit">Number of token holders</label>
+                    <input type="number" id="reminderStartLimit" name="reminder_start_limit" min="1" step="1"
+                        value="<?= $reminderSettings['start_limit'] ?>"
+                        <?= $canEditReminders && $reminderSettings['enabled'] && $reminderSettings['start_scope'] === 'limited' ? 'required' : 'disabled' ?>>
+                </div>
+                <?php if ($canEditReminders): ?>
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['token_reminder_settings_csrf']) ?>">
+                    <button type="submit" class="action-link">Save Reminder Settings</button>
+                <?php endif; ?>
+            </form>
+            <?php if ($settingsMessage !== ''): ?>
+                <p class="reminder-settings-message" role="status"><?= htmlspecialchars($settingsMessage) ?></p>
+            <?php endif; ?>
+        </section>
     </div>
+
     <script>
     (function() {
         var cityStorageKey = 'bookedTokensCityFilter';

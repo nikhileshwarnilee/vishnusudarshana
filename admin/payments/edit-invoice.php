@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			}
 		}
 	}
-	header('Location: invoice-list.php?msg=updated');
+	header('Location: invoice-list.php?view=invoices&status=all&msg=updated');
 	exit;
 }
 

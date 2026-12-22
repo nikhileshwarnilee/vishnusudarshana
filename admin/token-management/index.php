@@ -88,6 +88,15 @@ include '../includes/top-menu.php';
         <button type="submit" class="form-btn form-actions" <?= $canCreateSchedule ? '' : 'disabled' ?>>Save</button>
     </form>
     <div id="saveMsg" style="margin-top:16px;font-weight:600;text-align:center;"></div>
+    <div style="max-width:900px;margin:18px auto 0 auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <label for="cityTableFilter" style="font-weight:600;color:#6b0000;">Filter by City:</label>
+        <select id="cityTableFilter" class="form-select" style="min-width:180px;">
+            <option value="">All Cities</option>
+            <option value="solapur">Solapur</option>
+            <option value="hyderabad">Hyderabad</option>
+        </select>
+    </div>
+    <div id="tokensTableContainer" style="max-width:900px;margin:18px auto 24px;"></div>
     <section class="settings-card" aria-label="Live Token Announcement Settings">
         <h2 class="settings-title">Live Token Announcements</h2>
         <p class="settings-desc">Voice announcements on the public Live Token status page.</p>
@@ -211,15 +220,6 @@ include '../includes/top-menu.php';
             <span id="tabletTokenReceiptSaveMsg" class="language-msg"></span>
         </div>
     </section>
-    <div style="max-width:900px;margin:18px auto 0 auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-        <label for="cityTableFilter" style="font-weight:600;color:#6b0000;">Filter by City:</label>
-        <select id="cityTableFilter" class="form-select" style="min-width:180px;">
-            <option value="">All Cities</option>
-            <option value="solapur">Solapur</option>
-            <option value="hyderabad">Hyderabad</option>
-        </select>
-    </div>
-    <div id="tokensTableContainer" style="margin-top:18px;max-width:900px;margin-left:auto;margin-right:auto;"></div>
     <script>
     function getSelectedAnnouncementLanguage() {
         const selected = document.querySelector('input[name="announcementLanguage"]:checked');

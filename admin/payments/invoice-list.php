@@ -21,7 +21,7 @@ if ($inlineInvoices && !$canViewInvoices) {
     exit;
 }
 
-$isDues = !$inlineInvoices && $canViewDues && (($_GET['view'] ?? '') === 'dues' || !$canViewInvoices);
+$isDues = !$inlineInvoices && $canViewDues && (($_GET['view'] ?? '') !== 'invoices' || !$canViewInvoices);
 $canRemind = $canViewDues && vs_admin_can_access_operation($billingUserId, 'payments/send_due_reminder.php',
     $isDues ? 'customer_reminder' : 'invoice_reminder');
 $view = $isDues ? 'dues' : 'invoices';
@@ -154,18 +154,11 @@ if (!$inlineInvoices) {
     <section class="billing-card">
         <div class="billing-toolbar">
             <nav class="billing-tabs" aria-label="Billing views">
-                <?php if ($isDues && $canViewInvoices): ?>
-                    <button type="button" class="billing-button small" aria-expanded="false" aria-controls="billingInvoicePanel" data-invoice-toggle>Invoices</button>
-                <?php elseif ($canViewInvoices): ?>
-                    <a href="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all'])) ?>" aria-current="page">Invoices</a>
-                <?php endif; ?>
                 <?php if ($canViewDues): ?><a href="<?= $esc($billingUrl(['view' => 'dues', 'status' => 'pending'])) ?>" <?= $isDues ? 'aria-current="page"' : '' ?>>Customer dues</a><?php endif; ?>
+                <?php if ($canViewInvoices): ?><a href="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all'])) ?>" <?= !$isDues ? 'aria-current="page"' : '' ?>>Invoices</a><?php endif; ?>
             </nav>
             <?php if ($isDues && $canRemindAll): ?><button type="button" class="billing-button" data-billing-action="remind-all">Send WhatsApp reminders to all with dues</button><?php endif; ?>
         </div>
-        <?php if ($isDues && $canViewInvoices): ?>
-            <div id="billingInvoicePanel" class="billing-invoice-panel" data-invoice-url="<?= $esc($billingUrl(['view' => 'invoices', 'status' => 'all', 'inline' => 1])) ?>" hidden></div>
-        <?php endif; ?>
 
         <form class="billing-filters" method="get" action="invoice-list.php">
             <input type="hidden" name="view" value="<?= $view ?>">
